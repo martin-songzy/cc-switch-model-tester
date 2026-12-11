@@ -15,6 +15,7 @@ use tauri::Emitter;
 use tokio::sync::Semaphore;
 use tokio_util::sync::CancellationToken;
 
+use crate::ccswitch::usage::{self, Balance, UsageQuery};
 use crate::dedup::{DedupGroup, TargetSourceRef, TestRunInput};
 use crate::domain::{TestMode, TestTarget};
 use crate::http::{ExecutionOutput, HttpClient, RequestLimits};
@@ -119,6 +120,7 @@ pub struct RunFinishedView {
     pub run_id: String,
     pub status: RunStatus,
     pub summaries: Vec<ModelSummaryView>,
+    pub balances: HashMap<String, Vec<Balance>>,
 }
 
 // ==================== 单次尝试执行 ====================
@@ -283,12 +285,13 @@ fn write_attempt(
 // ==================== 主任务 ====================
 
 #[allow(clippy::too_many_arguments)]
-pub async fn run_task(
+pub(crate) async fn run_task(
     app: tauri::AppHandle,
     run_id: String,
     input: TestRunInput,
     groups: Vec<DedupGroup>,
     handle: Arc<RunHandle>,
+    usage_queries: HashMap<String, UsageQuery>,
 ) {
     let mode = input.mode;
     let attempts_per_model = input.attempts_per_model;
@@ -331,6 +334,10 @@ pub async fn run_task(
             return;
         }
     };
+
+    let balance_task = tokio::spawn(fetch_balances(
+        usage_queries, proxy, handle.cancel.clone(),
+    ));
 
     // ---- 并发结构 ----
     let global_sem = Arc::new(Semaphore::new(input.global_concurrency.max(1) as usize));
@@ -476,6 +483,7 @@ pub async fn run_task(
         }
     }
 
+    let balances = balance_task.await.unwrap_or_default();
     let cancelled_run = handle.cancel.is_cancelled();
 
     // ---- 汇总 ----
@@ -498,11 +506,44 @@ pub async fn run_task(
         );
     }
 
-    let view = RunFinishedView { run_id: run_id.clone(), status: final_status, summaries };
+    let view = RunFinishedView { run_id: run_id.clone(), status: final_status, summaries, balances };
     let _ = app.emit("test-run-finished", &view);
     if cancelled_run {
         let _ = app.emit("test-run-cancelled", serde_json::json!({ "runId": run_id }));
     }
+}
+
+async fn fetch_balances(
+    queries: HashMap<String, UsageQuery>,
+    proxy: Option<String>,
+    cancel: CancellationToken,
+) -> HashMap<String, Vec<Balance>> {
+    use futures_util::{stream, StreamExt};
+
+    if queries.is_empty() {
+        return HashMap::new();
+    }
+    let Some(client) = usage::http_client(proxy.as_deref()) else {
+        return HashMap::new();
+    };
+    let mut pending = stream::iter(queries).map(|(id, query)| {
+        let client = client.clone();
+        let cancel = cancel.clone();
+        async move { (id, query.fetch(client, cancel).await) }
+    }).buffer_unordered(4);
+    let mut balances = HashMap::new();
+    loop {
+        tokio::select! {
+            _ = cancel.cancelled() => break,
+            next = pending.next() => {
+                let Some((id, values)) = next else { break };
+                if !values.is_empty() {
+                    balances.insert(id, values);
+                }
+            }
+        }
+    }
+    balances
 }
 
 fn summarize(group: &DedupGroup, records: &[AttemptRecord], run_cancelled: bool) -> ModelSummaryView {
@@ -548,5 +589,5 @@ fn set_failed(app: &tauri::AppHandle, run_id: &str, handle: &RunHandle, msg: &st
     *handle.status.lock().unwrap() = RunStatus::Failed;
     handle.cancel.cancel();
     tracing::error!("运行 {run_id} 失败: {msg}");
-    let _ = app.emit("test-run-finished", serde_json::json!({ "runId": run_id, "status": "failed", "error": msg, "summaries": [] }));
+    let _ = app.emit("test-run-finished", serde_json::json!({ "runId": run_id, "status": "failed", "error": msg, "summaries": [], "balances": {} }));
 }

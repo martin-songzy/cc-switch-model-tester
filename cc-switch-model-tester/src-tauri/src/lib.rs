@@ -286,7 +286,7 @@ fn start_test(
     state: State<AppState>,
     app: tauri::AppHandle,
 ) -> Result<String, AppError> {
-    let entry = {
+    let mut entry = {
         let mut previews = state.previews.lock().unwrap();
         previews.remove(&preview_id)
     }
@@ -298,8 +298,16 @@ fn start_test(
     }
 
     // 配置快照校验：任一供应商 settings_config 变化 → 要求重新预览（文档 14.1）
+    let mut usage_queries = HashMap::new();
     {
         let path = resolve_source_path(&state)?;
+        let live_state = ccswitch::client_model::read_live_state(&path);
+        let mut source_models = HashMap::new();
+        let tested_providers: std::collections::HashSet<_> = entry
+            .groups
+            .iter()
+            .flat_map(|group| group.merged_sources.iter().map(|source| source.provider_id.as_str()))
+            .collect();
         let conn = open_read_only(&path)?;
         let rows = load_provider_rows(&conn, entry.input.app.as_str())?;
         let candidates = load_candidate_endpoints(&conn, entry.input.app.as_str())?;
@@ -320,6 +328,24 @@ fn start_test(
                     AppErrorKind::Internal,
                     "preview_expired_or_changed：cc-switch 配置已变化，请重新预览",
                 ));
+            }
+            if tested_providers.contains(row.id.as_str()) {
+                if let Some(query) = ccswitch::usage::UsageQuery::from_provider(&row.meta, &snap) {
+                    usage_queries.insert(row.id.clone(), query);
+                }
+                for model in &snap.models {
+                    let key = format!("{}::{}", row.id, model.model_id);
+                    if let Some(full_name) = ccswitch::client_model::client_model(
+                        &live_state, snap.app, &row.id, &model.model_id, &model.id_markers,
+                    ) {
+                        source_models.insert(key, full_name);
+                    }
+                }
+            }
+        }
+        for group in &mut entry.groups {
+            for source in &mut group.merged_sources {
+                source.client_model = source_models.get(&source.model_key).cloned();
             }
         }
     }
@@ -383,6 +409,7 @@ fn start_test(
         entry.input,
         entry.groups,
         handle,
+        usage_queries,
     ));
     tracing::info!(%run_id, total, "测试批次已启动");
     Ok(run_id)
@@ -555,8 +582,35 @@ fn history_attempts(
     run_id: String,
     state: State<AppState>,
 ) -> Result<Vec<store::HistoryAttemptRow>, AppError> {
-    let conn = setting_conn(&state);
-    store::history_attempts(&conn, &run_id)
+    let mut rows = store::history_attempts(&setting_conn(&state), &run_id)?;
+    if rows.iter().any(|row| row.legacy_source_refs) {
+        let live_state = resolve_source_path(&state)
+            .ok()
+            .map(|path| ccswitch::client_model::read_live_state(&path));
+        for row in rows.iter_mut().filter(|row| row.legacy_source_refs) {
+            let Some(app) = AppType::from_db_str(&row.app_type) else { continue };
+            if row.source_refs.is_empty() {
+                row.source_refs.push(dedup::TargetSourceRef {
+                    app,
+                    provider_id: row.provider_id.clone(),
+                    provider_name: row.provider_name.clone(),
+                    model_key: format!("{}::{}", row.provider_id, row.model_id),
+                    client_model: None,
+                });
+            }
+            let (model, markers) = if app == AppType::Claude {
+                domain::strip_model_id_markers(&row.model_id)
+            } else {
+                (row.model_id.clone(), Vec::new())
+            };
+            for source in &mut row.source_refs {
+                source.client_model = live_state.as_ref().and_then(|state| {
+                    ccswitch::client_model::client_model(state, app, &source.provider_id, &model, &markers)
+                });
+            }
+        }
+    }
+    Ok(rows)
 }
 
 #[tauri::command]

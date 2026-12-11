@@ -1,5 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import ModelCopyMenu, { modelMenu, type CopyMenu } from './ModelCopyMenu.svelte';
+  import { sortRows, toggleSort, type SortState, type SortValue } from '../lib/tableSort';
   import { historyAttempts, historyClear, historyDeleteRun, historyRuns } from '../lib/api';
   import type { HistoryAttempt, HistoryRun } from '../lib/types';
 
@@ -15,13 +17,50 @@
     pi: 'Pi agent',
   };
 
-  const filteredRuns = $derived(appFilter === 'all' ? runs : runs.filter((r) => r.appType === appFilter));
+  let runSort = $state<SortState>(null);
+  let attemptSort = $state<SortState>(null);
+  let copyMenu = $state<CopyMenu | null>(null);
+
+  const runColumns = [
+    ['startedAt', '开始时间'], ['appType', '分类'], ['status', '状态'],
+    ['completedAttempts', '完成 / 总数'], ['passed', '通过'], ['failed', '失败'], ['passRate', '通过率'],
+  ];
+  const attemptColumns = [
+    ['providerName', '供应商'], ['modelId', '模型'], ['credentialHint', 'API Key'],
+    ['endpointDisplay', '端点'], ['protocol', '协议'], ['status', '结果'],
+    ['httpStatus', 'HTTP'], ['totalLatencyMs', '耗时'], ['testedAt', '时间'], ['summary', '摘要 / 错误'],
+  ];
+
+  const filteredRuns = $derived(sortRows(
+    appFilter === 'all' ? runs : runs.filter((r) => r.appType === appFilter),
+    runSort, runSortValue,
+  ));
   const presentApps = $derived([...new Set(runs.map((r) => r.appType).filter(Boolean))]);
 
   // 当前查看的轮次（null = 列表视图）
   let openRun = $state<HistoryRun | null>(null);
   let attempts = $state<HistoryAttempt[]>([]);
   let detailRow = $state<HistoryAttempt | null>(null);
+  const sortedAttempts = $derived(sortRows(attempts, attemptSort, attemptSortValue));
+
+  function runSortValue(row: HistoryRun, key: string): SortValue {
+    if (key === 'passRate') return hasPassRate(row) ? row.passed / row.totalAttempts : null;
+    if (key === 'appType') return APP_LABELS[row.appType] ?? row.appType;
+    if (key === 'status') return statusLabel(row.status);
+    return row[key as keyof HistoryRun];
+  }
+
+  function attemptSortValue(row: HistoryAttempt, key: string): SortValue {
+    if (key === 'summary') return row.errorSummary || row.responseSummary;
+    if (key === 'modelId') return row.modelDisplayName || row.modelId;
+    if (key === 'status') return row.status === 'success' ? '通过' : categoryLabel(row.category);
+    const value = row[key as keyof HistoryAttempt];
+    return typeof value === 'string' || typeof value === 'number' ? value : null;
+  }
+
+  function sortDirection(sort: SortState, key: string) {
+    return sort?.key === key ? (sort.dir === 1 ? 'ascending' : 'descending') : 'none';
+  }
 
   function fmtTime(ts: number | null): string {
     if (!ts) return '—';
@@ -153,13 +192,13 @@
         <table>
           <thead>
             <tr>
-              <th>开始时间</th>
-              <th>分类</th>
-              <th>状态</th>
-              <th>完成 / 总数</th>
-              <th>通过</th>
-              <th>失败</th>
-              <th>通过率</th>
+              {#each runColumns as [key, label] (key)}
+                <th aria-sort={sortDirection(runSort, key)}>
+                  <button class="sort-button" onclick={() => (runSort = toggleSort(runSort, key))}>
+                    {label}{runSort?.key === key ? (runSort.dir === 1 ? ' ↑' : ' ↓') : ''}
+                  </button>
+                </th>
+              {/each}
               <th>操作</th>
             </tr>
           </thead>
@@ -211,20 +250,19 @@
         <table>
           <thead>
             <tr>
-              <th>供应商</th>
-              <th>模型</th>
-              <th>API Key</th>
-              <th>端点</th>
-              <th>协议</th>
-              <th>结果</th>
-              <th>HTTP</th>
-              <th>耗时</th>
-              <th>摘要 / 错误</th>
+              {#each attemptColumns as [key, label] (key)}
+                <th aria-sort={sortDirection(attemptSort, key)}>
+                  <button class="sort-button" onclick={() => (attemptSort = toggleSort(attemptSort, key))}>
+                    {label}{attemptSort?.key === key ? (attemptSort.dir === 1 ? ' ↑' : ' ↓') : ''}
+                  </button>
+                </th>
+              {/each}
             </tr>
           </thead>
           <tbody>
-            {#each attempts as a, i (i)}
-              <tr class="clickable" onclick={() => (detailRow = a)}>
+            {#each sortedAttempts as a (a)}
+              <tr class="clickable" onclick={() => (detailRow = a)}
+                oncontextmenu={(event) => (copyMenu = modelMenu(event, a.sourceRefs))}>
                 <td>{a.providerName}</td>
                 <td class="mono">{a.modelDisplayName || a.modelId}</td>
                 <td class="mono" title="仅显示末尾几位，用于区分不同 key">{a.credentialHint ?? '—'}</td>
@@ -241,6 +279,7 @@
                 </td>
                 <td class="mono">{a.httpStatus ?? '—'}</td>
                 <td class="mono">{fmtMs(a.totalLatencyMs)}</td>
+                <td class="mono">{fmtTime(a.testedAt)}</td>
                 <td class="sum">{a.errorSummary || a.responseSummary || '—'}</td>
               </tr>
             {/each}
@@ -295,7 +334,21 @@
   {/if}
 </div>
 
+{#if copyMenu}
+  <ModelCopyMenu menu={copyMenu} onClose={() => (copyMenu = null)} />
+{/if}
+
 <style>
+  .sort-button {
+    cursor: pointer;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    padding: 0;
+    font: inherit;
+    white-space: nowrap;
+  }
+  .sort-button:hover { text-decoration: underline; }
   .history-wrap {
     display: flex;
     flex-direction: column;
@@ -314,11 +367,11 @@
   h3 {
     margin: 0;
     font-size: 14px;
-    color: #3d4656;
+    color: light-dark(#3d4656, #ccd5e4);
   }
   .hint {
     font-size: 12px;
-    color: #8a93a5;
+    color: light-dark(#8a93a5, #a9b5c8);
   }
   .spacer {
     flex: 1;
@@ -328,36 +381,36 @@
     gap: 6px;
   }
   .chip {
-    border: 1px solid #dde1e8;
-    background: #fff;
+    border: 1px solid var(--border);
+    background: var(--surface);
     border-radius: 14px;
     padding: 3px 12px;
     font-size: 12px;
-    color: #5a6375;
+    color: light-dark(#5a6375, #b5c0d0);
     cursor: pointer;
   }
   .chip:hover {
-    border-color: #3b6ef6;
-    color: #3b6ef6;
+    border-color: light-dark(#3b6ef6, #6b92ff);
+    color: light-dark(#3b6ef6, #6b92ff);
   }
   .chip.active {
-    background: #e4edfb;
-    border-color: #3b6ef6;
-    color: #2a5aa8;
+    background: light-dark(#e4edfb, #2d4062);
+    border-color: light-dark(#3b6ef6, #6b92ff);
+    color: light-dark(#2a5aa8, #a2c3ff);
     font-weight: 600;
   }
   .btn {
-    border: 1px solid #dde1e8;
-    background: #fff;
-    color: #3d4656;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: light-dark(#3d4656, #ccd5e4);
     border-radius: 6px;
     padding: 5px 12px;
     font-size: 12px;
     cursor: pointer;
   }
   .btn:hover:not(:disabled) {
-    border-color: #3b6ef6;
-    color: #3b6ef6;
+    border-color: light-dark(#3b6ef6, #6b92ff);
+    color: light-dark(#3b6ef6, #6b92ff);
   }
   .btn.sm {
     padding: 3px 9px;
@@ -367,8 +420,8 @@
     background: transparent;
   }
   .btn.danger:hover:not(:disabled) {
-    border-color: #d64545;
-    color: #d64545;
+    border-color: light-dark(#d64545, #ff9292);
+    color: light-dark(#d64545, #ff9292);
   }
   .btn:disabled {
     opacity: 0.45;
@@ -376,23 +429,23 @@
   }
 
   .err {
-    background: #fdf1f1;
-    border: 1px solid #f2caca;
-    color: #b03333;
+    background: light-dark(#fdf1f1, #452d33);
+    border: 1px solid light-dark(#f2caca, #684449);
+    color: light-dark(#b03333, #ffa1a1);
     border-radius: 6px;
     padding: 8px 12px;
     font-size: 12px;
   }
   .empty {
-    color: #8a93a5;
+    color: light-dark(#8a93a5, #a9b5c8);
     font-size: 13px;
     padding: 40px 0;
     text-align: center;
   }
 
   .table-box {
-    background: #fff;
-    border: 1px solid #e3e6ea;
+    background: var(--surface);
+    border: 1px solid light-dark(#e3e6ea, #3c4658);
     border-radius: 10px;
     overflow: auto;
   }
@@ -405,7 +458,7 @@
   td {
     text-align: left;
     padding: 7px 12px;
-    border-bottom: 1px solid #eef0f4;
+    border-bottom: 1px solid light-dark(#eef0f4, #343e4f);
     white-space: nowrap;
   }
   td.sum {
@@ -415,10 +468,10 @@
     white-space: nowrap;
   }
   th {
-    color: #5b6472;
+    color: light-dark(#5b6472, #b5c0d0);
     font-weight: 600;
-    background: #fafbfd;
-    border-right: 1px solid #e3e6ea;
+    background: light-dark(#fafbfd, #262e3b);
+    border-right: 1px solid light-dark(#e3e6ea, #3c4658);
   }
   th:last-child {
     border-right: none;
@@ -430,27 +483,27 @@
     cursor: pointer;
   }
   tr.clickable:hover {
-    background: #f5f8ff;
+    background: light-dark(#f5f8ff, #283449);
   }
   .mono {
     font-family: Consolas, 'Courier New', monospace;
     font-size: 11px;
-    color: #5b6472;
+    color: light-dark(#5b6472, #b5c0d0);
   }
   .good {
-    color: #1f9d61;
+    color: light-dark(#1f9d61, #73d8a1);
   }
   .bad {
-    color: #d64545;
+    color: light-dark(#d64545, #ff9292);
   }
   .rate {
     font-weight: 600;
   }
   .rate-high {
-    color: #1f9d61;
+    color: light-dark(#1f9d61, #73d8a1);
   }
   .rate-low {
-    color: #d64545;
+    color: light-dark(#d64545, #ff9292);
   }
   .pill {
     display: inline-block;
@@ -459,16 +512,16 @@
     font-size: 11px;
   }
   .pill.good {
-    background: #e7f6ee;
-    color: #1f9d61;
+    background: light-dark(#e7f6ee, #253e32);
+    color: light-dark(#1f9d61, #73d8a1);
   }
   .pill.bad {
-    background: #fdecec;
-    color: #d64545;
+    background: light-dark(#fdecec, #4b3035);
+    color: light-dark(#d64545, #ff9292);
   }
   .pill.muted {
-    background: #eef0f4;
-    color: #8a93a5;
+    background: light-dark(#eef0f4, #343e4f);
+    color: light-dark(#8a93a5, #a9b5c8);
   }
   .ops {
     display: flex;
@@ -486,8 +539,8 @@
     z-index: 50;
   }
   .modal {
-    background-color: #ffffff;
-    border: 1px solid #e3e6ec;
+    background-color: var(--surface);
+    border: 1px solid light-dark(#e3e6ec, #3c4658);
     border-radius: 12px;
     width: min(720px, 90vw);
     max-height: 80vh;
@@ -500,15 +553,15 @@
     align-items: center;
     justify-content: space-between;
     padding: 12px 18px;
-    border-bottom: 1px solid #eef0f4;
+    border-bottom: 1px solid light-dark(#eef0f4, #343e4f);
     font-size: 13px;
-    color: #3d4656;
+    color: light-dark(#3d4656, #ccd5e4);
   }
   .modal-body {
     padding: 12px 18px 18px;
     overflow-y: auto;
     font-size: 12px;
-    color: #3d4656;
+    color: light-dark(#3d4656, #ccd5e4);
   }
   .kv {
     display: grid;
@@ -517,22 +570,22 @@
     margin-bottom: 10px;
   }
   .kv > span:first-child {
-    color: #8a93a5;
+    color: light-dark(#8a93a5, #a9b5c8);
   }
   pre {
     margin: 0;
     white-space: pre-wrap;
     word-break: break-all;
-    background: #f7f8fb;
-    border: 1px solid #eef0f4;
+    background: light-dark(#f7f8fb, #2a3343);
+    border: 1px solid light-dark(#eef0f4, #343e4f);
     border-radius: 6px;
     padding: 8px 10px;
     font-size: 11px;
     line-height: 1.6;
   }
   .err-pre {
-    background: #fdf5f5;
-    border-color: #f2dcdc;
-    color: #a33;
+    background: light-dark(#fdf5f5, #412d33);
+    border-color: light-dark(#f2dcdc, #58393e);
+    color: light-dark(#a33, #ffa1a1);
   }
 </style>

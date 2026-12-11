@@ -31,6 +31,12 @@ export interface TargetSourceRef {
   providerId: string;
   providerName: string;
   modelKey: string;
+  clientModel: string | null;
+}
+
+export interface Balance {
+  remaining: number;
+  unit: string | null;
 }
 
 export interface DedupGroupView {
@@ -110,6 +116,7 @@ export interface RunFinished {
   runId: string;
   status: string;
   summaries: ModelSummary[];
+  balances: Record<string, Balance[]>;
 }
 
 export function previewTest(input: TestRunInput): Promise<DedupPreview> {

@@ -57,7 +57,9 @@ impl HttpClient {
             .user_agent(crate::APP_USER_AGENT);
         if let Some(p) = proxy {
             let url = p.trim();
-            if !url.is_empty() {
+            if url.eq_ignore_ascii_case("direct") {
+                builder = builder.no_proxy();
+            } else if !url.is_empty() {
                 let proxy = reqwest::Proxy::all(url)
                     .map_err(|e| format!("代理配置无效: {e}"))?;
                 builder = builder.proxy(proxy);

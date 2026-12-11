@@ -41,13 +41,14 @@ fn default_timeout() -> u32 {
 }
 
 /// 目标来源引用（历史/去重展示用，不含凭据）。
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TargetSourceRef {
     pub app: AppType,
     pub provider_id: String,
     pub provider_name: String,
     pub model_key: String,
+    pub client_model: Option<String>,
 }
 
 /// 展开后的原始目标（含凭据，仅 Rust 内存）。
@@ -283,6 +284,7 @@ pub fn expand_provider(
                 provider_id: snap.provider_id.clone(),
                 provider_name: snap.provider_name.clone(),
                 model_key: format!("{}::{}", snap.provider_id, model.model_id),
+                client_model: None,
             };
             // attempts_per_model 在调度阶段展开；这里每个 (端点, 模型) 是一个目标
             let _ = attempts_per_model;

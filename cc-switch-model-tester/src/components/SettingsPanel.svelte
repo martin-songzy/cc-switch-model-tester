@@ -12,12 +12,17 @@
     setProxyUrl,
   } from '../lib/api';
   import type { AppSettingsView, PromptItem, RuleItem, SourceInfo } from '../lib/types';
+  import type { Theme } from '../lib/theme';
 
   let {
     source,
+    theme,
+    onThemeChanged,
     onSourceChanged,
   }: {
     source: SourceInfo | null;
+    theme: Theme;
+    onThemeChanged: (theme: Theme) => void;
     onSourceChanged: (info: SourceInfo) => void;
   } = $props();
 
@@ -171,6 +176,18 @@
 
 <div class="settings-wrap">
   <div class="card">
+    <h3>外观</h3>
+    <label class="row">
+      主题
+      <select class="text-input" value={theme} onchange={(event) => onThemeChanged(event.currentTarget.value as Theme)}>
+        <option value="light">浅色</option>
+        <option value="dark">深色</option>
+        <option value="system">跟随系统</option>
+      </select>
+    </label>
+  </div>
+
+  <div class="card">
     <h3>cc-switch 数据源</h3>
     <p class="hint">
       cc-switch 数据库（cc-switch.db）的完整路径。默认自动使用
@@ -304,28 +321,28 @@
     box-sizing: border-box;
   }
   .card {
-    background: #fff;
-    border: 1px solid #e3e6ea;
+    background: var(--surface);
+    border: 1px solid light-dark(#e3e6ea, #3c4658);
     border-radius: 10px;
     padding: 14px 18px 16px;
   }
   h3 {
     margin: 0 0 6px;
     font-size: 14px;
-    color: #3d4656;
+    color: light-dark(#3d4656, #ccd5e4);
   }
   .hint {
     margin: 0 0 10px;
     font-size: 12px;
-    color: #8a93a5;
+    color: light-dark(#8a93a5, #a9b5c8);
     line-height: 1.6;
   }
   code {
-    background: #f2f4f8;
+    background: light-dark(#f2f4f8, #2a3343);
     border-radius: 4px;
     padding: 0 4px;
     font-size: 11px;
-    color: #5b6472;
+    color: light-dark(#5b6472, #b5c0d0);
   }
   .row {
     display: flex;
@@ -333,16 +350,16 @@
     align-items: center;
   }
   .text-input {
-    border: 1px solid #dde1e8;
+    border: 1px solid var(--border);
     border-radius: 6px;
     padding: 5px 8px;
     font-size: 12px;
-    color: #3d4656;
+    color: light-dark(#3d4656, #ccd5e4);
     min-width: 0;
   }
   .text-input:focus {
     outline: none;
-    border-color: #3b6ef6;
+    border-color: light-dark(#3b6ef6, #6b92ff);
   }
   .grow {
     flex: 1;
@@ -352,10 +369,10 @@
     margin-bottom: 0;
   }
   .good {
-    color: #1f9d61;
+    color: light-dark(#1f9d61, #73d8a1);
   }
   .bad {
-    color: #d64545;
+    color: light-dark(#d64545, #ff9292);
   }
 
   /* 提示词 / 规则列表 */
@@ -369,12 +386,12 @@
   }
   .list-head {
     font-size: 11px;
-    color: #8a93a5;
-    border-bottom: 1px solid #eef0f4;
+    color: light-dark(#8a93a5, #a9b5c8);
+    border-bottom: 1px solid light-dark(#eef0f4, #343e4f);
     padding-bottom: 6px;
   }
   .list-row.add-row {
-    border-top: 1px dashed #e3e6ea;
+    border-top: 1px dashed light-dark(#e3e6ea, #3c4658);
     margin-top: 4px;
     padding-top: 8px;
   }
@@ -393,17 +410,17 @@
   }
 
   .btn {
-    border: 1px solid #dde1e8;
-    background: #fff;
-    color: #3d4656;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: light-dark(#3d4656, #ccd5e4);
     border-radius: 6px;
     padding: 5px 12px;
     font-size: 12px;
     cursor: pointer;
   }
   .btn:hover {
-    border-color: #3b6ef6;
-    color: #3b6ef6;
+    border-color: light-dark(#3b6ef6, #6b92ff);
+    color: light-dark(#3b6ef6, #6b92ff);
   }
   .btn.sm {
     padding: 3px 9px;
@@ -422,8 +439,8 @@
     top: 60px;
     left: 50%;
     transform: translateX(-50%);
-    background: #fff;
-    border: 1px solid #e3e6ea;
+    background: var(--surface);
+    border: 1px solid light-dark(#e3e6ea, #3c4658);
     border-radius: 8px;
     padding: 8px 18px;
     font-size: 13px;

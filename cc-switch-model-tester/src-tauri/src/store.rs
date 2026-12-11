@@ -415,6 +415,9 @@ pub struct HistoryAttemptRow {
     pub matched_rule: Option<String>,
     pub credential_hint: Option<String>,
     pub duplicate_source_count: i64,
+    pub source_refs: Vec<crate::dedup::TargetSourceRef>,
+    #[serde(skip)]
+    pub legacy_source_refs: bool,
 }
 
 pub fn history_attempts(conn: &Connection, run_id: &str) -> Result<Vec<HistoryAttemptRow>, AppError> {
@@ -422,11 +425,17 @@ pub fn history_attempts(conn: &Connection, run_id: &str) -> Result<Vec<HistoryAt
         "SELECT run_id, app_type, provider_id, provider_name, model_id, model_display_name,
             protocol, mode, endpoint_display, attempt_no, prompt_text, tested_at,
             status, category, http_status, first_byte_ms, total_latency_ms,
-            response_chars, response_summary, error_summary, matched_rule, credential_hint, duplicate_source_count
+            response_chars, response_summary, error_summary, matched_rule, credential_hint,
+            duplicate_source_count, source_refs_json
          FROM test_attempts WHERE run_id = ?1 ORDER BY provider_name, model_id, attempt_no",
     )?;
     let rows = stmt
         .query_map(rusqlite::params![run_id], |r| {
+            let raw: serde_json::Value = serde_json::from_str(&r.get::<_, String>(23)?)
+                .unwrap_or_default();
+            let legacy_source_refs = raw.as_array().is_none_or(|refs| {
+                refs.is_empty() || refs.iter().all(|source| source.get("clientModel").is_none())
+            });
             Ok(HistoryAttemptRow {
                 run_id: r.get(0)?,
                 app_type: r.get(1)?,
@@ -451,6 +460,8 @@ pub fn history_attempts(conn: &Connection, run_id: &str) -> Result<Vec<HistoryAt
                 matched_rule: r.get(20)?,
                 credential_hint: r.get(21)?,
                 duplicate_source_count: r.get(22)?,
+                source_refs: serde_json::from_value(raw).unwrap_or_default(),
+                legacy_source_refs,
             })
         })?
         .collect::<Result<Vec<_>, _>>()?;
@@ -605,6 +616,18 @@ mod tests {
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].status, "success");
         assert_eq!(rows[0].credential_hint.as_deref(), Some("…abcd"));
+        assert!(rows[0].legacy_source_refs);
+        let refs = serde_json::json!([{
+            "app": "claude", "providerId": "p", "providerName": "P", "modelKey": "p::m",
+            "clientModel": "ccs-claude-p--m"
+        }]);
+        conn.execute(
+            "UPDATE test_attempts SET source_refs_json = ?1 WHERE run_id = 'run-5'",
+            [refs.to_string()],
+        ).unwrap();
+        let rows = history_attempts(&conn, "run-5").unwrap();
+        assert!(!rows[0].legacy_source_refs);
+        assert_eq!(rows[0].source_refs[0].client_model.as_deref(), Some("ccs-claude-p--m"));
 
         // 单轮删除 + 清空
         delete_history_run(&conn, "run-5").unwrap();

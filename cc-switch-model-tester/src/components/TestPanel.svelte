@@ -1,5 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import ModelCopyMenu, { modelMenu, type CopyMenu } from './ModelCopyMenu.svelte';
+  import { sortRows, type SortState } from '../lib/tableSort';
   import {
     buildInput,
     cancelTest,
@@ -11,6 +13,7 @@
     resumeTest,
     startTest,
     type AttemptFinished,
+    type Balance,
     type DedupPreview,
     type ModelSummary,
     type TestMode,
@@ -85,6 +88,15 @@
   let paused = $state(false);
   let progress = $state({ completed: 0, total: 0 });
   let attempts = $state<AttemptRow[]>([]);
+  let balances = $state<Record<string, Balance[]>>({});
+  let copyMenu = $state<CopyMenu | null>(null);
+  const balanceNumber = new Intl.NumberFormat('zh-CN', { maximumSignificantDigits: 10 });
+
+  function formatBalance(providerId: string): string {
+    return (balances[providerId] ?? []).map(({ remaining, unit }) =>
+      `${balanceNumber.format(remaining)}${unit ? ` ${unit}` : ''}`,
+    ).join(' / ');
+  }
   let panelError = $state<string | null>(null);
   let info = $state<string | null>(null);
   let uidSeq = 0;
@@ -120,6 +132,7 @@
     { key: 'sent', label: '已发/成功', width: 95 },
     { key: 'rate', label: '成功率', width: 80 },
     { key: 'avg', label: '平均耗时', width: 95 },
+    { key: 'balance', label: '余额', width: 118 },
     { key: 'sources', label: '来源', width: 90 },
   ];
 
@@ -142,7 +155,6 @@
     text: string;
     values: Set<string>;
   }
-  type SortState = { key: string; dir: 1 | -1 } | null;
 
   let resultSort = $state<SortState>(null);
   let detailSort = $state<SortState>(null);
@@ -208,6 +220,7 @@
       sent: `${s.attemptsSent}/${s.successCount}`,
       rate: s.successRate === null ? null : Math.round(s.successRate * 100),
       avg: s.avgTotalMs,
+      balance: balances[s.providerId]?.[0]?.remaining ?? null,
       sources: s.duplicateSourceCount > 1 ? `${s.duplicateSourceCount} 个来源` : null,
     };
   }
@@ -302,33 +315,20 @@
     return true;
   }
 
-  function compareCells(a: string | number | null, b: string | number | null): number {
-    if (a === null && b === null) return 0;
-    if (a === null) return 1;
-    if (b === null) return -1;
-    if (typeof a === 'number' && typeof b === 'number') return a - b;
-    return String(a).localeCompare(String(b), 'zh');
-  }
-
   function applyTable<T>(
     rows: T[],
     filters: Record<string, ColFilter>,
     sort: SortState,
     cellsOf: (r: T) => CellMap,
   ): T[] {
-    let out = rows.filter((r) => {
+    const out = rows.filter((r) => {
       const cells = cellsOf(r);
       for (const [k, f] of Object.entries(filters)) {
         if (!passFilter(cells[k] ?? null, f)) return false;
       }
       return true;
     });
-    if (sort) {
-      const key = sort.key;
-      const dir = sort.dir;
-      out = [...out].sort((x, y) => compareCells(cellsOf(x)[key] ?? null, cellsOf(y)[key] ?? null) * dir);
-    }
-    return out;
+    return sortRows(out, sort, (row, key) => cellsOf(row)[key] ?? null);
   }
 
   const resultRows = $derived(applyTable(resultRowsAll, resultFilters, resultSort, resultCells));
@@ -508,9 +508,22 @@
     }
   }
 
+  let pendingEvents: (() => void)[] | null = null;
+
+  function receiveRunEvent(id: string, apply: () => void) {
+    if (pendingEvents) {
+      pendingEvents.push(() => { if (id === runId) apply(); });
+    } else if (id === runId) {
+      apply();
+    }
+  }
+
   async function doStart(previewId: string) {
+    if (pendingEvents) return;
+    pendingEvents = [];
     try {
       attempts = [];
+      balances = {};
       resultFilters = {};
       detailFilters = {};
       runId = await startTest(previewId);
@@ -520,6 +533,10 @@
       progress = { completed: st.completed, total: st.total };
     } catch (e) {
       panelError = errText(e);
+    } finally {
+      const events = pendingEvents;
+      pendingEvents = null;
+      events.forEach((apply) => apply());
     }
   }
 
@@ -573,20 +590,18 @@
 
   onMount(() => {
     listenRunEvents({
-      onAttemptFinished: (a) => {
-        if (a.runId !== runId) return;
+      onAttemptFinished: (a) => receiveRunEvent(a.runId, () => {
         attempts = [...attempts, { ...a, uid: uidSeq++ }];
-      },
-      onRunProgress: (p) => {
-        if (p.runId !== runId) return;
+      }),
+      onRunProgress: (p) => receiveRunEvent(p.runId, () => {
         progress = { completed: p.completed, total: p.total };
-      },
-      onRunFinished: (r) => {
-        if (r.runId !== runId) return;
+      }),
+      onRunFinished: (r) => receiveRunEvent(r.runId, () => {
+        balances = r.balances ?? {};
         running = false;
         paused = false;
         if (r.status === 'failed') panelError = '运行失败（详见日志）';
-      },
+      }),
     }).then((un) => {
       unlistenAll = un;
     });
@@ -815,7 +830,8 @@
         </thead>
         <tbody>
           {#each resultRows as s (s.providerId + '|' + s.modelId + '|' + s.endpointDisplay)}
-            <tr class="clickable {selectedGroup === groupKeyOfSummary(s) ? 'selected' : ''}" onclick={() => toggleGroup(s)} title="点击展开/收起该组测试明细">
+            <tr class="clickable {selectedGroup === groupKeyOfSummary(s) ? 'selected' : ''}" onclick={() => toggleGroup(s)}
+              oncontextmenu={(event) => (copyMenu = modelMenu(event, s.sourceRefs))} title="点击查看明细，右键复制模型全称">
               {#each visibleCols('result') as c (c.key)}
                 <td class="cell" style="max-width:{widths.result[c.key]}px;">
                   {#if c.key === 'result'}
@@ -826,6 +842,9 @@
                     {resultCells(s).rate === null ? '—' : `${resultCells(s).rate}%`}
                   {:else if c.key === 'avg'}
                     {resultCells(s).avg === null ? '—' : `${resultCells(s).avg} ms`}
+                  {:else if c.key === 'balance'}
+                    {@const formatted = formatBalance(s.providerId)}
+                    <span class="ellip" title={formatted}>{formatted}</span>
                   {:else if c.key === 'sources'}
                     {resultCells(s).sources ?? '—'}
                   {:else}
@@ -942,7 +961,8 @@
             </thead>
             <tbody>
               {#each detailRows as a (a.uid)}
-                <tr class="clickable" onclick={() => (detailModal = a)} title="点击查看完整提示词与响应">
+                <tr class="clickable" onclick={() => (detailModal = a)}
+                  oncontextmenu={(event) => (copyMenu = modelMenu(event, a.sourceRefs))} title="点击查看提示词与响应，右键复制模型全称">
                   {#each visibleCols('detail') as c (c.key)}
                     <td class="cell" style="max-width:{widths.detail[c.key]}px;">
                       {#if c.key === 'result'}
@@ -1031,31 +1051,35 @@
   {/if}
 </div>
 
+{#if copyMenu}
+  <ModelCopyMenu menu={copyMenu} onClose={() => (copyMenu = null)} />
+{/if}
+
 <style>
   .panel { display: flex; flex-direction: column; gap: 10px; min-height: 0; height: 100%; }
   .params { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-  .params label { display: flex; align-items: center; gap: 4px; font-size: 13px; color: #3c4457; }
+  .params label { display: flex; align-items: center; gap: 4px; font-size: 13px; color: light-dark(#3c4457, #ccd5e4); }
   .params input[type='number'] {
-    border: 1px solid #c9cfda; border-radius: 5px; padding: 4px 6px; font-size: 13px; width: 64px;
+    border: 1px solid light-dark(#c9cfda, #536077); border-radius: 5px; padding: 4px 6px; font-size: 13px; width: 64px;
   }
   .params select {
-    border: 1px solid #c9cfda; border-radius: 5px; padding: 4px 6px; font-size: 13px; width: 96px;
+    border: 1px solid light-dark(#c9cfda, #536077); border-radius: 5px; padding: 4px 6px; font-size: 13px; width: 96px;
   }
   .params input[type='checkbox'] { width: 14px; height: 14px; }
   .chk { user-select: none; }
   .spacer { flex: 1; }
-  .btn { border: 1px solid #c9cfda; background: #fff; border-radius: 6px; padding: 6px 16px; cursor: pointer; font-size: 13px; }
+  .btn { border: 1px solid light-dark(#c9cfda, #536077); background: var(--surface); border-radius: 6px; padding: 6px 16px; cursor: pointer; font-size: 13px; }
   .btn.xs { padding: 2px 9px; font-size: 12px; }
-  .btn.primary { background: #3b6ef6; border-color: #3b6ef6; color: #fff; }
-  .btn.primary:hover:not(:disabled) { background: #2f5bd8; }
-  .btn.danger { background: #fff; color: #b03030; border-color: #e0a0a0; }
+  .btn.primary { background: light-dark(#3b6ef6, #365bb7); border-color: light-dark(#3b6ef6, #6b92ff); color: #fff; }
+  .btn.primary:hover:not(:disabled) { background: light-dark(#2f5bd8, #3f66c8); }
+  .btn.danger { background: var(--surface); color: light-dark(#b03030, #ffa1a1); border-color: light-dark(#e0a0a0, #795054); }
   .btn:disabled { opacity: 0.5; cursor: default; }
   .banner { border-radius: 6px; padding: 8px 12px; font-size: 13px; }
-  .err-banner { background: #fbe0e0; color: #b03030; }
-  .info-banner { background: #e4edfb; color: #2a5aa8; }
+  .err-banner { background: light-dark(#fbe0e0, #553438); color: light-dark(#b03030, #ffa1a1); }
+  .info-banner { background: light-dark(#e4edfb, #2d4062); color: light-dark(#2a5aa8, #a2c3ff); }
   .progress-row { display: flex; align-items: center; gap: 10px; }
-  .bar { flex: 1; height: 8px; background: #e8ebf0; border-radius: 4px; overflow: hidden; }
-  .fill { height: 100%; background: #3b6ef6; transition: width 0.2s; }
+  .bar { flex: 1; height: 8px; background: light-dark(#e8ebf0, #353f50); border-radius: 4px; overflow: hidden; }
+  .fill { height: 100%; background: light-dark(#3b6ef6, #365bb7); transition: width 0.2s; }
 
   /* 弹窗 */
   .modal-mask {
@@ -1063,17 +1087,17 @@
     display: flex; align-items: center; justify-content: center; z-index: 50;
   }
   .modal {
-    background-color: #ffffff; border: 1px solid #e3e6ec; border-radius: 10px; padding: 18px 20px; max-width: 720px;
+    background-color: var(--surface); border: 1px solid light-dark(#e3e6ec, #3c4658); border-radius: 10px; padding: 18px 20px; max-width: 720px;
     max-height: 78vh; overflow: auto; box-shadow: 0 12px 40px rgba(0, 0, 0, 0.35);
   }
   .modal h3 { margin: 0 0 8px; font-size: 15px; }
-  .modal-desc { font-size: 13px; color: #3c4457; margin: 0 0 10px; }
-  .dedup-list { font-size: 13px; color: #3c4457; margin: 0 0 10px; padding-left: 18px; }
-  .dedup-groups { border-top: 1px solid #eef0f4; padding-top: 8px; font-size: 12.5px; }
-  .dedup-title { color: #8a93a5; margin-bottom: 6px; }
+  .modal-desc { font-size: 13px; color: light-dark(#3c4457, #ccd5e4); margin: 0 0 10px; }
+  .dedup-list { font-size: 13px; color: light-dark(#3c4457, #ccd5e4); margin: 0 0 10px; padding-left: 18px; }
+  .dedup-groups { border-top: 1px solid light-dark(#eef0f4, #343e4f); padding-top: 8px; font-size: 12.5px; }
+  .dedup-title { color: light-dark(#8a93a5, #a9b5c8); margin-bottom: 6px; }
   .dedup-item { padding: 3px 0; }
   .emu-badge {
-    background: #e4edfb; color: #2a5aa8; border-radius: 8px;
+    background: light-dark(#e4edfb, #2d4062); color: light-dark(#2a5aa8, #a2c3ff); border-radius: 8px;
     padding: 0 6px; font-size: 11px; margin-left: 4px;
   }
   .modal-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 14px; }
@@ -1081,30 +1105,30 @@
   /* 表格区块 */
   .table-block { display: flex; flex-direction: column; gap: 4px; min-height: 0; }
   .table-head { display: flex; align-items: center; gap: 8px; position: relative; }
-  h4 { margin: 0; font-size: 13px; color: #3c4457; }
+  h4 { margin: 0; font-size: 13px; color: light-dark(#3c4457, #ccd5e4); }
   .hint { font-size: 11.5px; }
   /* 结果表弹性高度：自动填满到底部（明细改为弹窗后无高度上限） */
-  .table-wrap { overflow: auto; flex: 1; min-height: 160px; border: 1px solid #eef0f4; border-radius: 6px; }
+  .table-wrap { overflow: auto; flex: 1; min-height: 160px; border: 1px solid light-dark(#eef0f4, #343e4f); border-radius: 6px; }
   table { border-collapse: collapse; font-size: 12.5px; table-layout: fixed; }
-  th, td { text-align: left; padding: 0; border-bottom: 1px solid #f0f2f5; }
+  th, td { text-align: left; padding: 0; border-bottom: 1px solid light-dark(#f0f2f5, #181d27); }
   th {
-    color: #66708a; font-weight: 500; font-size: 11.5px; background: #fafbfd;
-    border-right: 1px solid #e3e6ea;
+    color: light-dark(#66708a, #aab7cc); font-weight: 500; font-size: 11.5px; background: light-dark(#fafbfd, #262e3b);
+    border-right: 1px solid light-dark(#e3e6ea, #3c4658);
     position: sticky; top: 0; z-index: 2; user-select: none; padding: 0;
   }
   .th-inner { display: flex; align-items: center; gap: 2px; padding: 6px 8px; position: relative; }
   .th-label { cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1; }
-  .th-label:hover { color: #3b6ef6; }
-  .sort-mark { color: #3b6ef6; font-size: 9px; margin-left: 2px; }
+  .th-label:hover { color: light-dark(#3b6ef6, #6b92ff); }
+  .sort-mark { color: light-dark(#3b6ef6, #6b92ff); font-size: 9px; margin-left: 2px; }
   .funnel {
-    border: none; background: transparent; cursor: pointer; color: #aab3c4;
+    border: none; background: transparent; cursor: pointer; color: light-dark(#aab3c4, #708098);
     font-size: 10px; padding: 0 2px; line-height: 1;
   }
-  .funnel:hover { color: #3b6ef6; }
+  .funnel:hover { color: light-dark(#3b6ef6, #6b92ff); }
   /* 有筛选内容的列：蓝色胶囊 + 实心三角，醒目标记 */
   .funnel.on {
     color: #fff;
-    background: #3b6ef6;
+    background: light-dark(#3b6ef6, #365bb7);
     border-radius: 8px;
     padding: 0 5px;
     font-weight: 700;
@@ -1113,25 +1137,25 @@
     position: absolute; right: 0; top: 0; bottom: 0; width: 5px; cursor: col-resize;
     border: none; background: transparent; padding: 0;
   }
-  .resizer:hover { background: #d6e0f7; }
+  .resizer:hover { background: light-dark(#d6e0f7, #415477); }
   td.cell { padding: 6px 8px; overflow: hidden; }
   .clickable { cursor: pointer; }
-  .clickable:hover { background: #f7f9fd; }
+  .clickable:hover { background: light-dark(#f7f9fd, #273142); }
   .ellip { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .mono { font-family: Consolas, 'Cascadia Mono', monospace; font-size: 12px; }
-  .muted { color: #8a93a5; }
-  .empty { text-align: center; color: #8a93a5; padding: 16px 0; }
-  .badge { background: #e8ebf0; border-radius: 9px; padding: 1px 9px; font-size: 11.5px; white-space: nowrap; }
-  .badge.ok { background: #d9f2e0; color: #1a7a3c; }
-  .badge.err { background: #fbe0e0; color: #b03030; }
-  .badge.warn { background: #fdf0d9; color: #9a6b0f; }
-  .badge.gray { background: #e8ebf0; color: #6b7385; }
+  .muted { color: light-dark(#8a93a5, #a9b5c8); }
+  .empty { text-align: center; color: light-dark(#8a93a5, #a9b5c8); padding: 16px 0; }
+  .badge { background: light-dark(#e8ebf0, #353f50); border-radius: 9px; padding: 1px 9px; font-size: 11.5px; white-space: nowrap; }
+  .badge.ok { background: light-dark(#d9f2e0, #284537); color: light-dark(#1a7a3c, #83d8a1); }
+  .badge.err { background: light-dark(#fbe0e0, #553438); color: light-dark(#b03030, #ffa1a1); }
+  .badge.warn { background: light-dark(#fdf0d9, #4a3a25); color: light-dark(#9a6b0f, #f4c76d); }
+  .badge.gray { background: light-dark(#e8ebf0, #353f50); color: light-dark(#6b7385, #afbacd); }
 
   /* 弹出层 */
   .popover {
-    position: absolute; top: 100%; right: 0; z-index: 30; background: #fff;
-    border: 1px solid #dde1e8; border-radius: 8px; box-shadow: 0 8px 24px rgba(24, 28, 36, 0.12);
-    padding: 8px; min-width: 190px; text-align: left; font-weight: 400; color: #1f2430;
+    position: absolute; top: 100%; right: 0; z-index: 30; background: var(--surface);
+    border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 8px 24px rgba(24, 28, 36, 0.12);
+    padding: 8px; min-width: 190px; text-align: left; font-weight: 400; color: var(--text);
   }
   /* 根级 fixed 筛选弹窗：不受表格滚动容器裁剪，左对齐到漏斗按钮 */
   .popover.fixed-pop {
@@ -1147,14 +1171,14 @@
   .detail-modal .modal-head .btn { margin-left: auto; flex-shrink: 0; white-space: nowrap; }
   /* 组明细弹窗：宽版 + 内嵌表格滚动区 */
   .modal.modal-wide { width: min(1280px, 95vw); max-width: none; max-height: 88vh; }
-  .modal-table-wrap { overflow: auto; max-height: calc(88vh - 90px); border: 1px solid #eef0f4; border-radius: 6px; }
+  .modal-table-wrap { overflow: auto; max-height: calc(88vh - 90px); border: 1px solid light-dark(#eef0f4, #343e4f); border-radius: 6px; }
 
-  tr.clickable.selected td { background: #eaf1ff; }
+  tr.clickable.selected td { background: light-dark(#eaf1ff, #2c3d5d); }
   .cols-pop { display: flex; flex-direction: column; gap: 4px; }
   .cols-pop label { display: flex; align-items: center; gap: 6px; font-size: 12.5px; cursor: pointer; }
   .filter-pop { min-width: 230px; max-width: 300px; }
   .filter-text {
-    width: 100%; box-sizing: border-box; border: 1px solid #c9cfda; border-radius: 5px;
+    width: 100%; box-sizing: border-box; border: 1px solid light-dark(#c9cfda, #536077); border-radius: 5px;
     padding: 4px 7px; font-size: 12px; margin-bottom: 6px;
   }
   .filter-values { max-height: 190px; overflow: auto; display: flex; flex-direction: column; gap: 2px; }
@@ -1165,10 +1189,10 @@
   /* 明细展开 */
   .expand-box { display: flex; flex-direction: column; gap: 8px; }
   .expand-item { display: flex; flex-direction: column; gap: 2px; }
-  .expand-label { font-size: 11.5px; color: #8a93a5; }
+  .expand-label { font-size: 11.5px; color: light-dark(#8a93a5, #a9b5c8); }
   .expand-body {
-    font-size: 12.5px; color: #1f2430; white-space: pre-wrap; word-break: break-word;
-    background: #fff; border: 1px solid #eef0f4; border-radius: 6px; padding: 6px 8px; max-height: 160px; overflow: auto;
+    font-size: 12.5px; color: var(--text); white-space: pre-wrap; word-break: break-word;
+    background: var(--surface); border: 1px solid light-dark(#eef0f4, #343e4f); border-radius: 6px; padding: 6px 8px; max-height: 160px; overflow: auto;
   }
-  .err-text { color: #b03030; }
+  .err-text { color: light-dark(#b03030, #ffa1a1); }
 </style>

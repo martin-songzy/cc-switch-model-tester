@@ -1,0 +1,13 @@
+:root {
+  color-scheme: light;
+  --text: light-dark(#1f2430, #e0e6f0);
+  --surface: light-dark(#fff, #202632);
+  --surface-hover: light-dark(#eef3fc, #303d55);
+  --border: light-dark(#dde1e8, #424d60);
+}
+
+:root[data-theme='dark'] { color-scheme: dark; }
+
+@media (prefers-color-scheme: dark) {
+  :root[data-theme='system'] { color-scheme: dark; }
+}

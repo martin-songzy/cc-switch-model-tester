@@ -31,10 +31,11 @@ tracing-appender = "0.2.5"
 regex = "1.13.1"
 toml = "1.1.5"
 sha2 = "0.11.0"
-reqwest = { version = "0.13.4", features = ["json", "socks", "stream"] }
+reqwest = { version = "0.13.4", default-features = false, features = ["native-tls", "charset", "http2", "system-proxy", "json", "socks", "stream"] }
 tokio = { version = "1.53.1", features = ["rt-multi-thread", "macros", "time", "io-util", "net"] }
 futures-util = "0.3.34"
 tokio-util = "0.7.19"
+rquickjs = "0.8"
 rand = "0.10.2"
 
 

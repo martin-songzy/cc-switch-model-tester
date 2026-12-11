@@ -1,4 +1,5 @@
 // 与 Rust 端结构一一对应的类型定义（camelCase 由 serde rename 产生）
+import type { TargetSourceRef } from './testRunner';
 
 export interface AppErrorRepr {
   kind: string;
@@ -122,6 +123,7 @@ export interface HistoryAttempt {
   /** 凭据末尾 4 位提示（如 …abcd），不含明文 */
   credentialHint: string | null;
   duplicateSourceCount: number;
+  sourceRefs: TargetSourceRef[];
 }
 
 export const TABS: { key: TabAppType; label: string }[] = [
