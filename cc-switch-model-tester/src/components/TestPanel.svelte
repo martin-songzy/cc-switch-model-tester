@@ -90,7 +90,10 @@
   let attempts = $state<AttemptRow[]>([]);
   let balances = $state<Record<string, Balance[]>>({});
   let copyMenu = $state<CopyMenu | null>(null);
-  const balanceNumber = new Intl.NumberFormat('zh-CN', { maximumSignificantDigits: 10 });
+  const balanceNumber = new Intl.NumberFormat('zh-CN', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
 
   function formatBalance(providerId: string): string {
     return (balances[providerId] ?? []).map(({ remaining, unit }) =>
