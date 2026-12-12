@@ -3,10 +3,13 @@
 //! 数据目录：`%LOCALAPPDATA%\CcSwitchModelTester\`
 //! 数据库：`data.db`（可写），日志：`logs\`
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension};
 
+use crate::ccswitch::usage::Balance;
+use crate::domain::AppType;
 use crate::error::{AppError, AppErrorKind};
 
 const SCHEMA_SQL: &str = include_str!("store_schema.sql");
@@ -47,14 +50,20 @@ pub fn init_connection(conn: &Connection) -> Result<(), AppError> {
     Ok(())
 }
 
-/// 老库迁移：给已有 test_attempts 表补上后加的列（CREATE TABLE IF NOT EXISTS 不会改老表）。
+/// 给已有的测试历史表补上后加的列。
 fn migrate(conn: &Connection) -> Result<(), AppError> {
-    let has_col = conn
-        .prepare("PRAGMA table_info(test_attempts)")?
-        .query_map([], |r| r.get::<_, String>(1))?
-        .any(|c| c.as_deref() == Ok("credential_hint"));
-    if !has_col {
-        conn.execute("ALTER TABLE test_attempts ADD COLUMN credential_hint TEXT", [])?;
+    for (table, column, definition) in [
+        ("test_attempts", "credential_hint", "TEXT"),
+        ("test_runs", "balances_json", "TEXT NOT NULL DEFAULT '{}'"),
+    ] {
+        let has_column: bool = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info(?1) WHERE name = ?2)",
+            rusqlite::params![table, column],
+            |row| row.get(0),
+        )?;
+        if !has_column {
+            conn.execute(&format!("ALTER TABLE {table} ADD COLUMN {column} {definition}"), [])?;
+        }
     }
     Ok(())
 }
@@ -388,6 +397,35 @@ pub fn history_runs(conn: &Connection, now: i64) -> Result<Vec<HistoryRunRow>, A
     Ok(rows)
 }
 
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecentTestResult {
+    pub attempts: Vec<HistoryAttemptRow>,
+    pub balances: HashMap<String, Vec<Balance>>,
+}
+
+pub fn latest_test_result(
+    conn: &Connection,
+    app: AppType,
+    now: i64,
+) -> Result<Option<RecentTestResult>, AppError> {
+    let latest: Option<(String, String)> = conn.query_row(
+        "SELECT r.run_id, r.balances_json FROM test_runs r
+         WHERE r.finished_at >= ?1 AND r.status IN ('completed', 'cancelled')
+           AND EXISTS (SELECT 1 FROM test_attempts a WHERE a.run_id = r.run_id AND a.app_type = ?2)
+         ORDER BY r.finished_at DESC, r.started_at DESC, r.rowid DESC LIMIT 1",
+        rusqlite::params![now - HISTORY_KEEP_SECONDS, app.as_str()],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    ).optional()?;
+    let Some((run_id, balances_json)) = latest else {
+        return Ok(None);
+    };
+    Ok(Some(RecentTestResult {
+        attempts: history_attempts(conn, &run_id)?,
+        balances: serde_json::from_str(&balances_json).unwrap_or_default(),
+    }))
+}
+
 /// 历史明细：形状与 AttemptFinishedView 对齐（camelCase）。
 #[derive(Debug, Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -599,6 +637,24 @@ mod tests {
             .unwrap();
         }
 
+        // 按客户端和完成时间恢复最近一轮，边界 15 分钟仍可读取。
+        let result = latest_test_result(&conn, AppType::Claude, 2100).unwrap().unwrap();
+        assert_eq!(result.attempts[0].run_id, "run-5");
+        assert!(result.balances.is_empty());
+        assert!(latest_test_result(&conn, AppType::Claude, 2101).unwrap().is_none());
+        assert!(latest_test_result(&conn, AppType::Pi, 1900).unwrap().is_none());
+        conn.execute(
+            "UPDATE test_runs SET started_at = 950, finished_at = 1150, balances_json = ?1 WHERE run_id = 'run-2'",
+            [r#"{"p":[{"remaining":0,"unit":"USD"}]}"#],
+        ).unwrap();
+        let result = latest_test_result(&conn, AppType::Codex, 1900).unwrap().unwrap();
+        assert_eq!(result.attempts[0].run_id, "run-2");
+        assert_eq!(result.balances["p"][0].remaining, 0.0);
+        conn.execute("UPDATE test_runs SET status = 'running' WHERE run_id = 'run-2'", []).unwrap();
+        let result = latest_test_result(&conn, AppType::Codex, 1900).unwrap().unwrap();
+        assert_eq!(result.attempts[0].run_id, "run-4");
+        conn.execute("DELETE FROM test_runs WHERE run_id = 'run-2'", []).unwrap();
+
         // now = 1900 → cutoff = 1000：保留 finished_at >= 1000 的 run-3/4/5
         let runs = history_runs(&conn, 1900).unwrap();
         assert_eq!(runs.len(), 3, "应只保留最近 15 分钟内的轮次");
@@ -637,19 +693,16 @@ mod tests {
     }
 
     #[test]
-    fn migration_adds_credential_hint_column() {
-        // 模拟老库：建表后去掉 credential_hint 列，再跑迁移应补回
+    fn migration_adds_new_history_columns() {
         let conn = Connection::open_in_memory().unwrap();
         conn.execute_batch(SCHEMA_SQL).unwrap();
-        conn.execute("ALTER TABLE test_attempts DROP COLUMN credential_hint", []).unwrap();
+        conn.execute_batch(
+            "ALTER TABLE test_attempts DROP COLUMN credential_hint;
+             ALTER TABLE test_runs DROP COLUMN balances_json;",
+        ).unwrap();
         migrate(&conn).unwrap();
-        let cols: Vec<String> = conn
-            .prepare("PRAGMA table_info(test_attempts)")
-            .unwrap()
-            .query_map([], |r| r.get(1))
-            .unwrap()
-            .collect::<Result<Vec<_>, _>>()
-            .unwrap();
-        assert!(cols.iter().any(|c| c == "credential_hint"), "迁移应补回 credential_hint 列");
+        conn.prepare("SELECT credential_hint FROM test_attempts").unwrap();
+        conn.prepare("SELECT balances_json FROM test_runs").unwrap();
+        migrate(&conn).unwrap();
     }
 }

@@ -500,10 +500,13 @@ pub(crate) async fn run_task(
     if let Ok(conn) = rusqlite::Connection::open(store::db_path()) {
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
         let completed_n = completed.load(Ordering::Relaxed) as i64;
-        let _ = conn.execute(
-            "UPDATE test_runs SET finished_at = ?1, status = ?2, completed_attempts = ?3 WHERE run_id = ?4",
-            rusqlite::params![now, format!("{:?}", final_status).to_lowercase(), completed_n, run_id],
-        );
+        let balances_json = serde_json::to_string(&balances).unwrap_or_else(|_| "{}".to_string());
+        if let Err(error) = conn.execute(
+            "UPDATE test_runs SET finished_at = ?1, status = ?2, completed_attempts = ?3, balances_json = ?4 WHERE run_id = ?5",
+            rusqlite::params![now, format!("{:?}", final_status).to_lowercase(), completed_n, balances_json, run_id],
+        ) {
+            tracing::warn!(%error, "保存测试轮次结果失败");
+        }
     }
 
     let view = RunFinishedView { run_id: run_id.clone(), status: final_status, summaries, balances };

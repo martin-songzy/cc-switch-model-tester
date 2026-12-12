@@ -1,7 +1,7 @@
 // 测试执行 API + 事件监听封装
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
-import { errText, selectionKey, type TabAppType, type ProviderCatalogView } from './types';
+import { errText, selectionKey, type HistoryAttempt, type TabAppType, type ProviderCatalogView } from './types';
 
 export type TestMode = 'non_streaming' | 'streaming';
 
@@ -117,6 +117,15 @@ export interface RunFinished {
   status: string;
   summaries: ModelSummary[];
   balances: Record<string, Balance[]>;
+}
+
+export interface RecentTestResult {
+  attempts: HistoryAttempt[];
+  balances: Record<string, Balance[]>;
+}
+
+export function latestTestResult(app: TabAppType): Promise<RecentTestResult | null> {
+  return invoke('latest_test_result', { app });
 }
 
 export function previewTest(input: TestRunInput): Promise<DedupPreview> {

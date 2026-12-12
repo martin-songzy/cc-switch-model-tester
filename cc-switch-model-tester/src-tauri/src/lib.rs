@@ -583,8 +583,25 @@ fn history_attempts(
     state: State<AppState>,
 ) -> Result<Vec<store::HistoryAttemptRow>, AppError> {
     let mut rows = store::history_attempts(&setting_conn(&state), &run_id)?;
+    restore_legacy_client_models(&state, &mut rows);
+    Ok(rows)
+}
+
+#[tauri::command]
+fn latest_test_result(
+    app: AppType,
+    state: State<AppState>,
+) -> Result<Option<store::RecentTestResult>, AppError> {
+    let mut result = store::latest_test_result(&setting_conn(&state), app, now_unix())?;
+    if let Some(result) = &mut result {
+        restore_legacy_client_models(&state, &mut result.attempts);
+    }
+    Ok(result)
+}
+
+fn restore_legacy_client_models(state: &State<AppState>, rows: &mut [store::HistoryAttemptRow]) {
     if rows.iter().any(|row| row.legacy_source_refs) {
-        let live_state = resolve_source_path(&state)
+        let live_state = resolve_source_path(state)
             .ok()
             .map(|path| ccswitch::client_model::read_live_state(&path));
         for row in rows.iter_mut().filter(|row| row.legacy_source_refs) {
@@ -610,7 +627,6 @@ fn history_attempts(
             }
         }
     }
-    Ok(rows)
 }
 
 #[tauri::command]
@@ -662,6 +678,7 @@ pub fn run() {
             delete_rule,
             history_runs,
             history_attempts,
+            latest_test_result,
             history_delete_run,
             history_clear
         ])

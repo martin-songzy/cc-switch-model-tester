@@ -41,6 +41,7 @@ CREATE TABLE IF NOT EXISTS test_runs (
   duplicate_group_count INTEGER NOT NULL DEFAULT 0,
   removed_attempt_count INTEGER NOT NULL DEFAULT 0,
   dedup_summary_json TEXT NOT NULL DEFAULT '{}',
+  balances_json TEXT NOT NULL DEFAULT '{}',
   config_snapshot_hash TEXT NOT NULL,
   created_at INTEGER NOT NULL
 );

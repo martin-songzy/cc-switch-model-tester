@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import ModelCopyMenu, { modelMenu, type CopyMenu } from './ModelCopyMenu.svelte';
   import { sortRows, type SortState } from '../lib/tableSort';
   import {
@@ -7,6 +7,7 @@
     cancelTest,
     errText,
     getRunStatus,
+    latestTestResult,
     listenRunEvents,
     pauseTest,
     previewTest,
@@ -87,8 +88,17 @@
   let runId = $state<string | null>(null);
   let paused = $state(false);
   let progress = $state({ completed: 0, total: 0 });
-  let attempts = $state<AttemptRow[]>([]);
-  let balances = $state<Record<string, Balance[]>>({});
+  let runApp = $state<TabAppType | null>(null);
+  let liveAttempts = $state<AttemptRow[]>([]);
+  let liveBalances = $state<Record<string, Balance[]>>({});
+  let liveResultVisible = $state(false);
+  let preparing = $state(false);
+  let starting = $state(false);
+  let restored = $state<{ app: TabAppType; attempts: AttemptRow[]; balances: Record<string, Balance[]> } | null>(null);
+  const showLive = $derived(runApp === app && (starting || running || liveResultVisible));
+  const recentResult = $derived(restored?.app === app ? restored : null);
+  const attempts = $derived(showLive ? liveAttempts : recentResult?.attempts ?? []);
+  const balances = $derived(showLive ? liveBalances : recentResult?.balances ?? {});
   let copyMenu = $state<CopyMenu | null>(null);
   const balanceNumber = new Intl.NumberFormat('zh-CN', {
     minimumFractionDigits: 2,
@@ -482,8 +492,43 @@
     resizing = null;
   }
 
+  $effect(() => {
+    const currentApp = app;
+    let active = true;
+    if (currentApp !== untrack(() => runApp)) liveResultVisible = false;
+    restored = null;
+    panelError = null;
+    info = null;
+    pendingPreview = null;
+    selectedGroup = null;
+    detailModal = null;
+    copyMenu = null;
+    openPop = null;
+    resultFilters = {};
+    detailFilters = {};
+
+    void latestTestResult(currentApp).then((result) => {
+      if (!active || app !== currentApp || !result) return;
+      restored = {
+        app: currentApp,
+        attempts: result.attempts.map((row) => ({
+          ...row,
+          uid: uidSeq++,
+          endpointDisplay: row.endpointDisplay ?? '',
+          totalMs: row.totalLatencyMs ?? 0,
+        })),
+        balances: result.balances,
+      };
+    }).catch((error) => {
+      if (active && app === currentApp && !showLive) panelError = errText(error);
+    });
+    return () => { active = false; };
+  });
+
   // ==================== 运行控制 ====================
   async function beginTest() {
+    if (preparing || starting || running) return;
+    const requestedApp = app;
     panelError = null;
     info = null;
     const input = buildInput(app, catalog(), selected(), {
@@ -499,15 +544,19 @@
       panelError = input.error;
       return;
     }
+    preparing = true;
     try {
       const preview = await previewTest(input);
+      if (app !== requestedApp) return;
       if (preview.groups.length > 0) {
         pendingPreview = preview;
       } else {
         await doStart(preview.previewId);
       }
     } catch (e) {
-      panelError = errText(e);
+      if (app === requestedApp) panelError = errText(e);
+    } finally {
+      preparing = false;
     }
   }
 
@@ -524,19 +573,28 @@
   async function doStart(previewId: string) {
     if (pendingEvents) return;
     pendingEvents = [];
+    const requestedApp = app;
+    starting = true;
     try {
-      attempts = [];
-      balances = {};
-      resultFilters = {};
-      detailFilters = {};
-      runId = await startTest(previewId);
+      const id = await startTest(previewId);
+      runId = id;
+      runApp = requestedApp;
+      liveAttempts = [];
+      liveBalances = {};
+      liveResultVisible = app === requestedApp;
+      progress = { completed: 0, total: 0 };
+      if (app === requestedApp) {
+        resultFilters = {};
+        detailFilters = {};
+      }
       running = true;
       paused = false;
-      const st = await getRunStatus(runId);
+      const st = await getRunStatus(id);
       progress = { completed: st.completed, total: st.total };
     } catch (e) {
-      panelError = errText(e);
+      if (app === requestedApp) panelError = errText(e);
     } finally {
+      starting = false;
       const events = pendingEvents;
       pendingEvents = null;
       events.forEach((apply) => apply());
@@ -594,16 +652,17 @@
   onMount(() => {
     listenRunEvents({
       onAttemptFinished: (a) => receiveRunEvent(a.runId, () => {
-        attempts = [...attempts, { ...a, uid: uidSeq++ }];
+        liveAttempts = [...liveAttempts, { ...a, uid: uidSeq++ }];
       }),
       onRunProgress: (p) => receiveRunEvent(p.runId, () => {
         progress = { completed: p.completed, total: p.total };
       }),
       onRunFinished: (r) => receiveRunEvent(r.runId, () => {
-        balances = r.balances ?? {};
+        liveBalances = r.balances ?? {};
+        liveResultVisible = app === runApp;
         running = false;
         paused = false;
-        if (r.status === 'failed') panelError = '运行失败（详见日志）';
+        if (liveResultVisible && r.status === 'failed') panelError = '运行失败（详见日志）';
       }),
     }).then((un) => {
       unlistenAll = un;
@@ -641,7 +700,7 @@
       unsupported_authentication: '暂不支持',
       cancelled: '已取消',
     };
-    return map[c] ?? c;
+    return map[c] ?? Object.entries(map).find(([key]) => key.replaceAll('_', '') === c)?.[1] ?? c;
   }
 
   function stabilityLabel(s: string): string {
@@ -721,7 +780,7 @@
     </label>
     <span class="spacer"></span>
     {#if !running}
-      <button class="btn primary" onclick={beginTest} disabled={selectedCount === 0}>
+      <button class="btn primary" onclick={beginTest} disabled={selectedCount === 0 || preparing || starting}>
         开始测试（已选 {selectedCount} 个目标）
       </button>
     {:else}
@@ -737,7 +796,7 @@
     <div class="banner info-banner">{info}</div>
   {/if}
 
-  {#if running || progress.total > 0}
+  {#if showLive && (running || progress.total > 0)}
     <div class="progress-row">
       <div class="bar"><div class="fill" style="width: {pct}%"></div></div>
       <span class="mono muted">{progress.completed}/{progress.total}（{pct}%）</span>
@@ -812,7 +871,7 @@
             {#each visibleCols('result') as c (c.key)}
               <th style="width:{widths.result[c.key]}px; min-width:{widths.result[c.key]}px;">
                 <div class="th-inner">
-                  <span class="th-label" role="button" tabindex="0" onkeydown={(e) => { if (e.key === 'Enter') cycleSort('result', c.key); }} onclick={() => cycleSort('result', c.key)} title="点击排序">
+                  <span class="th-label" class:balance-align={c.key === 'balance'} role="button" tabindex="0" onkeydown={(e) => { if (e.key === 'Enter') cycleSort('result', c.key); }} onclick={() => cycleSort('result', c.key)} title="点击排序">
                     {c.label}
                     {#if resultSort && resultSort.key === c.key}
                       <span class="sort-mark">{resultSort.dir === 1 ? '▲' : '▼'}</span>
@@ -832,11 +891,11 @@
           </tr>
         </thead>
         <tbody>
-          {#each resultRows as s (s.providerId + '|' + s.modelId + '|' + s.endpointDisplay)}
+          {#each resultRows as s (groupKeyOfSummary(s))}
             <tr class="clickable {selectedGroup === groupKeyOfSummary(s) ? 'selected' : ''}" onclick={() => toggleGroup(s)}
               oncontextmenu={(event) => (copyMenu = modelMenu(event, s.sourceRefs))} title="点击查看明细，右键复制模型全称">
               {#each visibleCols('result') as c (c.key)}
-                <td class="cell" style="max-width:{widths.result[c.key]}px;">
+                <td class="cell" class:balance-align={c.key === 'balance'} style="max-width:{widths.result[c.key]}px;">
                   {#if c.key === 'result'}
                     <span class="badge {resultClass(resultCells(s).result as string)}">{resultCells(s).result}</span>
                   {:else if c.key === 'stability'}
@@ -1122,6 +1181,7 @@
   .th-inner { display: flex; align-items: center; gap: 2px; padding: 6px 8px; position: relative; }
   .th-label { cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1; }
   .th-label:hover { color: light-dark(#3b6ef6, #6b92ff); }
+  .balance-align { text-align: right; }
   .sort-mark { color: light-dark(#3b6ef6, #6b92ff); font-size: 9px; margin-left: 2px; }
   .funnel {
     border: none; background: transparent; cursor: pointer; color: light-dark(#aab3c4, #708098);

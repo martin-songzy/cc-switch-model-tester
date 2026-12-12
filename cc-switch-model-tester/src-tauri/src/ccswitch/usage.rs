@@ -13,7 +13,7 @@ use crate::domain::{AppType, ProviderSnapshot};
 
 const MAX_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Balance {
     pub remaining: f64,
