@@ -1059,7 +1059,7 @@
 {/if}
 
 <style>
-  .panel { display: flex; flex-direction: column; gap: 10px; min-height: 0; height: 100%; }
+  .panel { display: flex; flex: 1; flex-direction: column; gap: 10px; min-height: 0; }
   .params { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
   .params label { display: flex; align-items: center; gap: 4px; font-size: 13px; color: light-dark(#3c4457, #ccd5e4); }
   .params input[type='number'] {
@@ -1106,12 +1106,12 @@
   .modal-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 14px; }
 
   /* 表格区块 */
-  .table-block { display: flex; flex-direction: column; gap: 4px; min-height: 0; }
+  .table-block { display: flex; flex: 1; flex-direction: column; gap: 4px; min-height: 0; }
   .table-head { display: flex; align-items: center; gap: 8px; position: relative; }
   h4 { margin: 0; font-size: 13px; color: light-dark(#3c4457, #ccd5e4); }
   .hint { font-size: 11.5px; }
-  /* 结果表弹性高度：自动填满到底部（明细改为弹窗后无高度上限） */
-  .table-wrap { overflow: auto; flex: 1; min-height: 160px; border: 1px solid light-dark(#eef0f4, #343e4f); border-radius: 6px; }
+  /* 结果区始终用满剩余高度，新增行只增加内部滚动范围。 */
+  .table-wrap { overflow-x: scroll; overflow-y: auto; flex: 1; min-height: 0; border: 1px solid light-dark(#eef0f4, #343e4f); border-radius: 6px; }
   table { border-collapse: collapse; font-size: 12.5px; table-layout: fixed; }
   th, td { text-align: left; padding: 0; border-bottom: 1px solid light-dark(#f0f2f5, #181d27); }
   th {

@@ -482,7 +482,7 @@
     style={activeView !== 'catalog' || !catalogOpen
       ? 'display:none;'
       : panelOpen
-        ? `height:${dirHeight}px; flex:none;`
+        ? `height:${dirHeight}px; flex:0 1 auto;`
         : 'flex:1;'}
   >
     {#if source?.error || loadError}
@@ -636,7 +636,7 @@
   {/if}
   <div
     class="test-area"
-    style={activeView === 'catalog' && panelOpen ? 'flex:1;' : 'display:none;'}
+    style:display={activeView === 'catalog' && panelOpen ? 'flex' : 'none'}
   >
       {#if !(source?.error || loadError)}
         <TestPanel
@@ -749,7 +749,7 @@
   }
   .splitter:hover { background: light-dark(#3b6ef6, #365bb7); }
   .test-area {
-    flex: 1; min-height: 120px; overflow: auto; background: var(--surface);
+    flex: 1; flex-direction: column; min-height: 200px; overflow: auto; background: var(--surface);
     border: 1px solid light-dark(#e3e6ec, #3c4658); border-radius: 8px; padding: 10px 12px;
   }
   .btn.active { background: light-dark(#e4edfb, #2d4062); border-color: light-dark(#3b6ef6, #6b92ff); color: light-dark(#2a5aa8, #a2c3ff); }
