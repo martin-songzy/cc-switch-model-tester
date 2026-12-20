@@ -147,8 +147,10 @@
 
   // ==================== 模型级禁用测试（可随时重新启用） ====================
   const DISABLED_MODELS_KEY = 'tester.disabled-models.v2';
+  const DISABLED_PROVIDERS_KEY = 'tester.disabled-providers.v3';
   const LEGACY_DISABLED_PROVIDERS_KEY = 'tester.disabled.v1';
   let disabledModels = $state<Set<string>>(readDisabledModels());
+  let disabledProviders = $state<Set<string>>(readStringSet(DISABLED_PROVIDERS_KEY));
   let legacyDisabledProviders = readLegacyDisabledProviders();
 
   function readStringSet(key: string): Set<string> {
@@ -168,12 +170,35 @@
     return readStringSet(LEGACY_DISABLED_PROVIDERS_KEY);
   }
 
+  function providerKey(p: ProviderCatalogView): string {
+    return `${activeTab}::${p.id}`;
+  }
+
+  function isProviderDisabled(p: ProviderCatalogView): boolean {
+    return disabledProviders.has(providerKey(p));
+  }
+
+  function toggleProviderDisabled(p: ProviderCatalogView) {
+    if (!isTestableBase(p)) return;
+    const key = providerKey(p);
+    const next = new Set(disabledProviders);
+    if (next.has(key)) {
+      next.delete(key);
+    } else {
+      next.add(key);
+      const nextSelected = new Set(selected);
+      for (const model of p.models) nextSelected.delete(selectionKey(activeTab, p.id, model.modelId));
+      selected = nextSelected;
+    }
+    disabledProviders = next;
+  }
+
   function isModelDisabled(p: ProviderCatalogView, modelId: string): boolean {
     return disabledModels.has(selectionKey(activeTab, p.id, modelId));
   }
 
   function toggleModelDisabled(p: ProviderCatalogView, modelId: string) {
-    if (!isTestableBase(p)) return;
+    if (!isTestable(p)) return;
     const key = selectionKey(activeTab, p.id, modelId);
     const next = new Set(disabledModels);
     if (next.has(key)) {
@@ -217,13 +242,21 @@
     }
   });
 
+  $effect(() => {
+    try {
+      localStorage.setItem(DISABLED_PROVIDERS_KEY, JSON.stringify([...disabledProviders]));
+    } catch {
+      // 存储不可用时忽略
+    }
+  });
+
   /** 基础可测性：后端状态 + 有模型 */
   function isTestableBase(p: ProviderCatalogView): boolean {
     return p.status === 'ready' && p.models.length > 0;
   }
 
   function isTestable(p: ProviderCatalogView): boolean {
-    return isTestableBase(p);
+    return isTestableBase(p) && !isProviderDisabled(p);
   }
 
   /** 供应商自身（名称/ID）是否命中所有关键词 */
@@ -259,6 +292,7 @@
   const currentList = $derived(catalogs[activeTab]);
 
   function providerSelectedCount(p: ProviderCatalogView): number {
+    if (!isTestable(p)) return 0;
     let n = 0;
     for (const m of p.models) {
       if (!isModelDisabled(p, m.modelId) && selected.has(selectionKey(activeTab, p.id, m.modelId))) n++;
@@ -266,10 +300,12 @@
     return n;
   }
 
-  /** 供应商复选框状态仅统计当前可测试（未禁用）的可见模型。 */
+  /** 供应商选择框反映模型选择及部分模型禁用状态。 */
   function providerCheckState(p: ProviderCatalogView): 'all' | 'some' | 'none' {
-    const available = visibleModels(p).filter((m) => !isModelDisabled(p, m.modelId));
+    const models = visibleModels(p);
+    const available = models.filter((m) => !isModelDisabled(p, m.modelId));
     if (!isTestable(p) || available.length === 0) return 'none';
+    if (available.length < models.length) return 'some';
     const n = available.filter((m) => selected.has(selectionKey(activeTab, p.id, m.modelId))).length;
     if (n === 0) return 'none';
     return n === available.length ? 'all' : 'some';
@@ -278,18 +314,18 @@
   function toggleProvider(p: ProviderCatalogView) {
     const available = visibleModels(p).filter((m) => !isModelDisabled(p, m.modelId));
     if (!isTestable(p) || available.length === 0) return;
-    const state = providerCheckState(p);
+    const allSelected = available.every((m) => selected.has(selectionKey(activeTab, p.id, m.modelId)));
     const next = new Set(selected);
-    const wantSelect = state !== 'all';
     for (const m of available) {
       const k = selectionKey(activeTab, p.id, m.modelId);
-      if (wantSelect) next.add(k);
-      else next.delete(k);
+      if (allSelected) next.delete(k);
+      else next.add(k);
     }
     selected = next;
   }
 
   function toggleModel(p: ProviderCatalogView, modelId: string) {
+    if (!isTestable(p) || isModelDisabled(p, modelId)) return;
     const k = selectionKey(activeTab, p.id, modelId);
     const next = new Set(selected);
     if (next.has(k)) next.delete(k);
@@ -297,19 +333,23 @@
     selected = next;
   }
 
-  /** 工具栏“全选”复选框状态：当前筛选结果里可测试模型的 已选/总数 */
+  /** 顶部“全选”同时显示模型选择进度与已禁用模型造成的部分可用状态。 */
   const filteredSelStats = $derived.by(() => {
     let total = 0;
     let sel = 0;
+    let disabled = 0;
     for (const p of filtered) {
       if (!isTestable(p)) continue;
       for (const m of visibleModels(p)) {
-        if (isModelDisabled(p, m.modelId)) continue;
+        if (isModelDisabled(p, m.modelId)) {
+          disabled++;
+          continue;
+        }
         total++;
         if (selected.has(selectionKey(activeTab, p.id, m.modelId))) sel++;
       }
     }
-    return { total, sel };
+    return { total, sel, disabled };
   });
 
   function selectAllFiltered() {
@@ -456,7 +496,7 @@
         <input
           type="checkbox"
           checked={filteredSelStats.total > 0 && filteredSelStats.sel === filteredSelStats.total}
-          indeterminate={filteredSelStats.sel > 0 && filteredSelStats.sel < filteredSelStats.total}
+          indeterminate={filteredSelStats.disabled > 0 && filteredSelStats.total > 0 || (filteredSelStats.sel > 0 && filteredSelStats.sel < filteredSelStats.total)}
           disabled={filteredSelStats.total === 0}
           onchange={(e) => (e.currentTarget.checked ? selectAllFiltered() : clearSelection())}
         />
@@ -533,9 +573,9 @@
                 class="prov-check"
                 checked={providerCheckState(p) === 'all'}
                 indeterminate={providerCheckState(p) === 'some'}
-                disabled={p.models.every((m) => isModelDisabled(p, m.modelId))}
+                disabled={!isTestable(p) || visibleModels(p).every((m) => isModelDisabled(p, m.modelId))}
                 onchange={() => toggleProvider(p)}
-                title={p.models.every((m) => isModelDisabled(p, m.modelId)) ? '所有模型均已禁用' : '全选 / 取消该供应商的未禁用模型'}
+                title={!isTestable(p) ? '站点已禁用测试' : visibleModels(p).every((m) => isModelDisabled(p, m.modelId)) ? '当前可见模型均已禁用' : '全选 / 取消该站点未禁用的模型'}
               />
             {:else}
               <span class="check-placeholder"></span>
@@ -570,7 +610,16 @@
               title="点击展开/收起模型列表"
             >{p.id}</span>
 
-            <span class="badge {statusClass(p.status)}">{p.statusLabel}</span>
+            {#if isTestableBase(p)}
+              <button
+                type="button"
+                class="badge badge-toggle {isProviderDisabled(p) ? 'gray' : 'ok'}"
+                onclick={() => toggleProviderDisabled(p)}
+                title={isProviderDisabled(p) ? '点击重新启用此站点下的模型测试' : '点击禁用此站点下所有模型测试'}
+              >{isProviderDisabled(p) ? '禁用测试' : p.statusLabel}</button>
+            {:else}
+              <span class="badge {statusClass(p.status)}">{p.statusLabel}</span>
+            {/if}
             {#if isTestable(p)}
               <span class="badge">{protocolLabel(p.protocol)}</span>
               <span class="badge">{p.credentialLabel}</span>
@@ -619,8 +668,9 @@
                       type="button"
                       class="model-disable"
                       class:disabled={isModelDisabled(p, m.modelId)}
+                      disabled={!isTestable(p)}
                       aria-label={isModelDisabled(p, m.modelId) ? `重新启用 ${m.modelId}` : `禁用 ${m.modelId}`}
-                      title={isModelDisabled(p, m.modelId) ? '此模型已禁用测试；点击重新启用' : '仅禁用此模型的后续测试'}
+                      title={!isTestable(p) ? '请先启用站点，才能单独管理模型' : isModelDisabled(p, m.modelId) ? '此模型已禁用测试；点击重新启用' : '仅禁用此模型的后续测试'}
                       onclick={(event) => {
                         event.preventDefault();
                         event.stopPropagation();
@@ -746,6 +796,8 @@
   .badge.warn { background: light-dark(#fdf0d9, #4a3a25); color: light-dark(#9a6b0f, #f4c76d); }
   .badge.gray { background: light-dark(#e8ebf0, #353f50); color: light-dark(#6b7385, #afbacd); }
   .badge.orange { background: light-dark(#fde8d3, #503825); color: light-dark(#a05a12, #f1b67b); }
+  .badge-toggle { border: none; cursor: pointer; }
+  .badge-toggle:hover { filter: brightness(0.94); }
   .mono { font-family: Consolas, 'Cascadia Mono', monospace; font-size: 12px; }
   .muted { color: light-dark(#8a93a5, #a9b5c8); }
   .btn {
@@ -810,6 +862,7 @@
   }
   .model-disable:hover { border-color: light-dark(#3b6ef6, #6b92ff); color: light-dark(#3b6ef6, #a2c3ff); }
   .model-disable.disabled { background: light-dark(#e8ebf0, #353f50); color: light-dark(#6b7385, #afbacd); }
+  .model-disable:disabled { opacity: 0.5; cursor: not-allowed; }
   .prov-id { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .models-count { font-size: 12px; white-space: nowrap; }
   .prov-detail {
