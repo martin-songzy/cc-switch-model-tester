@@ -11,19 +11,18 @@
 - **真实判定**：HTTP 200 不等于可用——空响应、错误对象、负面关键词、解析失败都会被识别为失败
 - **智能去重**：完全相同的测试目标自动合并，发送前预览去重明细
 - **两级并发控制**：全局并发 + 单供应商并发，失败不自动重试
-- **测试历史**：自动保留最近 15 分钟，按应用分类，API Key 只显示末 4 位
-- **可定制**：测试提示词与负面规则均可增删改，内置 8 条短提示词
-- **本地隐私**：数据不出本机，日志/历史/错误提示中的密钥全程脱敏
+- **模型级禁用**：可单独排除站点下的模型；全选/反选仅操作未禁用模型，旧版站点禁用设置升级后会迁移为逐模型禁用
+- **测试结果**随客户端切换，显示该客户端最近 15 分钟内结束的最后一轮，无记录时显示空表。结果支持排序、筛选和右键复制客户端模型全称，横向滚动条固定在结果区底部
+- **站点余额**每轮按站点查询一次，金额固定显示两位小数并右对齐，查不到时留空
+- **测试历史**按应用分类，自动保留最近 15 分钟。明细可按列排序，API Key 只显示末 4 位
+- **自定义设置**支持浅色、深色和跟随系统三种主题，也可管理测试提示词和负面规则
+- **本地隐私**方面，设置和历史保存在本机。应用不发送遥测，日志、历史和错误提示中的密钥会脱敏
 
 ## 下载使用（Windows 10/11）
 
-便携版，无需安装：
+下载 `cc-switch-model-tester.exe` 后双击即可运行，无需安装。[下载 Windows 便携版](https://github.com/martin-songzy/cc-switch-model-tester/releases/download/continuous/cc-switch-model-tester.exe) · [查看发布记录](https://github.com/martin-songzy/cc-switch-model-tester/releases/tag/continuous)
 
-1. 打开 [Actions 构建页](https://github.com/martin-songzy/cc-switch-model-tester/actions)
-2. 点最新一次绿色 ✅ 构建
-3. 页面底部 **Artifacts** 下载 `cc-switch-model-tester-windows`，解压双击运行
-
-前置要求：本机安装并配置过 cc-switch 3.19.x ~ 4.0.x（数据库位于 `~/.cc-switch/cc-switch.db`）。
+前置要求：已配置 CC Switch 3.19.x 至 4.0.52（已验证 SQLite schema 16～31），默认数据库在 `~/.cc-switch/cc-switch.db`。
 
 详细使用说明（界面、参数、结果类别、常见问题、安全说明）见 **[使用手册](cc-switch-model-tester/README.md)**。
 
@@ -36,9 +35,9 @@
 │   ├── README.md                 使用手册
 │   ├── src/                      前端（Svelte 5）
 │   ├── src-tauri/                后端（Rust + Tauri 2）
-│   ├── src-tauri/tests/          脱敏 fixture + 114 项自动化测试
-│   └── docs/acceptance.md        验收清单（22 条全过）
-└── .github/workflows/build.yml   云端编译（push 自动触发）
+│   ├── src-tauri/tests/          脱敏测试样本与集成测试
+│   └── docs/acceptance.md        历史验收清单与近期发布验证
+└── .github/workflows/build.yml   云端检查、编译与发布
 ```
 
 ## 开发
@@ -46,13 +45,17 @@
 ```powershell
 cd cc-switch-model-tester
 
-npm run check                          # 前端类型检查
-npm run tauri build -- --no-bundle     # 本地构建便携版
-cd src-tauri; cargo test               # 后端全量测试
-node tools/scan-secrets.mjs            # Key 泄露扫描（发布前必跑）
+npm ci
+npm run check                         # 前端类型检查
+npm run build                         # 生成 Rust 测试需要的前端资源
+Push-Location src-tauri
+cargo test --locked                   # 后端全量测试
+Pop-Location
+npm run tauri build -- --no-bundle    # 本地构建便携版
+node tools/scan-secrets.mjs           # Key 泄露扫描
 ```
 
-技术栈：Tauri 2 + Rust + Svelte 5。推送即自动云端编译（Windows Runner，含类型检查与 Rust 缓存，约 8 分钟）。
+技术栈：Tauri 2 + Rust + Svelte 5。推送到 `master` 后，GitHub Actions 会运行前端检查和 Rust 测试，编译 Windows 便携版并更新 `continuous` 预发布。
 
 ## 安全设计
 
