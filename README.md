@@ -42,6 +42,18 @@
 
 ## 开发
 
+### 云端编译与验证（推荐，无需本地 Rust）
+
+编译、类型检查和 Rust 测试都在 GitHub Actions 上完成（见 `.github/workflows/build.yml`），本地没有 Rust 工具链也能改代码：
+
+1. 改动推到 `master`（或新建分支提 PR，注意 PR 不会自动触发构建），Actions 自动运行：`npm run check` → `npm run build` → `cargo test --locked` → 编译便携版 exe。
+2. 也可以到 [Actions 页面](https://github.com/martin-songzy/cc-switch-model-tester/actions/workflows/build.yml) 点「Run workflow」手动触发（分支选 `master`）。
+3. 构建成功后，`master` 的产物会自动更新到 [continuous 预发布](https://github.com/martin-songzy/cc-switch-model-tester/releases/tag/continuous)，下载链接：[cc-switch-model-tester.exe](https://github.com/martin-songzy/cc-switch-model-tester/releases/download/continuous/cc-switch-model-tester.exe)。
+4. 编译或测试失败时，在 Actions 运行记录里点开失败的 step 看日志；本地无 Rust 改完后不必自己跑 `cargo test`，看云端结果即可。
+5. 要出正式版，打 `v*` 标签推送，Actions 会创建正式 Release。
+
+### 本地命令（可选，已装 Node 20 + Rust stable 时）
+
 ```powershell
 cd cc-switch-model-tester
 
@@ -55,7 +67,7 @@ npm run tauri build -- --no-bundle    # 本地构建便携版
 node tools/scan-secrets.mjs           # Key 泄露扫描
 ```
 
-技术栈：Tauri 2 + Rust + Svelte 5。推送到 `master` 后，GitHub Actions 会运行前端检查和 Rust 测试，编译 Windows 便携版并更新 `continuous` 预发布。
+技术栈：Tauri 2 + Rust + Svelte 5。
 
 ## 安全设计
 

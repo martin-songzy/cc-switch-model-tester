@@ -24,12 +24,14 @@ use crate::protocol::PreparedRequest;
 /// body 补丁类型（与扩展 index.ts 的 BodyPatch.type 对齐）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BodyPatch {
+    AnthropicSessionHeaders,
     AnthropicMetadataUserId,
     PrependIdentitySystemBlock,
     OpenaiInstructionsIdentity,
     CodexSessionHeaders,
     CodexPromptCacheKey,
     CodexIncludeReasoning,
+    PiSessionHeaders,
 }
 
 /// 一个客户端仿真画像（对应 profiles.json 的一个条目）
@@ -56,17 +58,32 @@ pub static PROFILES: &[Profile] = &[
         name: "claude-code",
         match_apis: ANTHROPIC_MESSAGES,
         headers: &[
-            ("user-agent", "claude-cli/2.1.252 (external, sdk-cli)"),
+            ("user-agent", "claude-cli/2.1.252 (external, cli)"),
             ("x-app", "cli"),
-            ("anthropic-beta", "claude-code-20250219"),
+            (
+                "anthropic-beta",
+                "claude-code-20250219,oauth-2025-04-20,interleaved-thinking-2025-05-14,fine-grained-tool-streaming-2025-05-14",
+            ),
             ("anthropic-version", "2023-06-01"),
             ("anthropic-dangerous-direct-browser-access", "true"),
+            ("accept", "application/json"),
+            ("x-stainless-lang", "js"),
+            ("x-stainless-package-version", "0.74.0"),
+            ("x-stainless-os", "Windows"),
+            ("x-stainless-arch", "x64"),
+            ("x-stainless-runtime", "node"),
+            ("x-stainless-retry-count", "0"),
+            ("x-stainless-timeout", "600"),
         ],
         identity_lines: &[
             "You are a Claude agent, built on Anthropic's Claude Agent SDK.",
             "You are Claude Code, Anthropic's official CLI for Claude.",
         ],
-        body_patches: &[BodyPatch::AnthropicMetadataUserId, BodyPatch::PrependIdentitySystemBlock],
+        body_patches: &[
+            BodyPatch::AnthropicSessionHeaders,
+            BodyPatch::AnthropicMetadataUserId,
+            BodyPatch::PrependIdentitySystemBlock,
+        ],
     },
     Profile {
         name: "codex",
@@ -74,12 +91,13 @@ pub static PROFILES: &[Profile] = &[
         headers: &[
             (
                 "user-agent",
-                "codex_exec/0.153.4 (Windows 10.0.19045; x86_64) WindowsTerminal (codex_exec; 0.153.4)",
+                "codex_cli_rs/0.153.4 (Windows 10.0.19045; x86_64) WindowsTerminal",
             ),
-            ("originator", "codex_exec"),
+            ("originator", "codex_cli_rs"),
+            ("version", "0.153.4"),
+            ("openai-beta", "responses=experimental"),
             ("accept", "text/event-stream"),
             ("x-codex-beta-features", "remote_compaction_v2"),
-            ("x-openai-internal-codex-responses-lite", "true"),
         ],
         identity_lines: &[
             "You are Codex, a coding agent.",
@@ -89,19 +107,35 @@ pub static PROFILES: &[Profile] = &[
             BodyPatch::CodexSessionHeaders,
             BodyPatch::CodexPromptCacheKey,
             BodyPatch::CodexIncludeReasoning,
+            BodyPatch::OpenaiInstructionsIdentity,
         ],
     },
     Profile {
         name: "gemini-cli",
         match_apis: GEMINI_OPENAI,
         headers: &[
-            ("user-agent", "GeminiCLI/0.1.0 (win32; x64)"),
+            ("user-agent", "GeminiCLI/0.35.3/{model} (win32; x64)"),
             ("x-goog-api-client", "gl-node/24.14.1"),
         ],
         identity_lines: &[
             "You are an interactive CLI agent specializing in software engineering tasks.",
         ],
         body_patches: &[],
+    },
+    Profile {
+        name: "pi",
+        match_apis: &[
+            ApiProtocol::AnthropicMessages,
+            ApiProtocol::OpenAiResponses,
+            ApiProtocol::OpenAiChat,
+            ApiProtocol::GeminiNative,
+        ],
+        headers: &[
+            ("user-agent", "pi (win32 10.0.26100; x64)"),
+            ("accept", "text/event-stream"),
+        ],
+        identity_lines: &[],
+        body_patches: &[BodyPatch::PiSessionHeaders],
     },
 ];
 
@@ -113,6 +147,11 @@ pub fn profile_for_protocol(protocol: ApiProtocol) -> Option<&'static Profile> {
 /// 依名字查画像
 fn profile_by_name(name: &str) -> Option<&'static Profile> {
     PROFILES.iter().find(|p| p.name == name)
+}
+
+/// 画像头值里的占位符展开（目前仅 `{model}`）
+fn expand_header_value(v: &str, target: &TestTarget) -> String {
+    v.replace("{model}", &target.model_id)
 }
 
 /// 本目标应使用的画像：
@@ -273,7 +312,6 @@ fn patch_prepend_identity_system_block(
 }
 
 /// OpenAI 系：确保 instructions 以身份句开头（幂等）
-#[allow(dead_code)]
 fn patch_openai_instructions_identity(
     body: &mut Map<String, Value>,
     identity_lines: &[&str],
@@ -322,6 +360,11 @@ pub fn apply_client_emulation(
     if let Value::Object(map) = &mut req.body {
         for patch in profile.body_patches {
             let changed = match patch {
+                BodyPatch::AnthropicSessionHeaders => {
+                    patch_headers.push(("x-claude-code-session-id".into(), session_id.into()));
+                    patch_headers.push(("x-client-request-id".into(), session_id.into()));
+                    true
+                }
                 BodyPatch::AnthropicMetadataUserId => {
                     patch_anthropic_metadata_user_id(map, session_id)
                 }
@@ -339,8 +382,11 @@ pub fn apply_client_emulation(
                         .unwrap_or(0);
                     patch_headers.push(("session-id".into(), session_id.into()));
                     patch_headers.push(("thread-id".into(), session_id.into()));
+                    patch_headers.push(("session_id".into(), session_id.into()));
+                    patch_headers.push(("conversation_id".into(), session_id.into()));
                     patch_headers.push(("x-client-request-id".into(), session_id.into()));
                     patch_headers.push(("x-codex-window-id".into(), format!("{session_id}:0")));
+                    patch_headers.push(("x-codex-installation-id".into(), installation_id()));
                     patch_headers.push((
                         "x-codex-turn-metadata".into(),
                         serde_json::to_string(&json!({
@@ -388,6 +434,12 @@ pub fn apply_client_emulation(
                         }
                     }
                 }
+                BodyPatch::PiSessionHeaders => {
+                    patch_headers.push(("x-client-request-id".into(), session_id.into()));
+                    patch_headers.push(("session_id".into(), session_id.into()));
+                    patch_headers.push(("x-session-affinity".into(), session_id.into()));
+                    true
+                }
             };
             if changed {
                 applied.push(format!("{patch:?}"));
@@ -406,7 +458,7 @@ pub fn apply_client_emulation(
     // profile 静态头 + 供应商覆盖头
     let mut merged: Vec<(String, Option<String>)> = Vec::new();
     for (k, v) in profile.headers {
-        merged.push((k.to_string(), Some(v.to_string())));
+        merged.push((k.to_string(), Some(expand_header_value(v, target))));
     }
     if let Some(spec) = &target.client_emulation {
         for (k, v) in &spec.headers {
@@ -418,6 +470,18 @@ pub fn apply_client_emulation(
     }
 
     set_emulation_headers(req, &merged, &patch_headers);
+
+    // Claude Code 真实客户端在 /v1/messages 上带 ?beta=true
+    if profile.name == "claude-code"
+        && req.url.contains("/v1/messages")
+        && !req.url.contains("beta=")
+    {
+        if req.url.contains('?') {
+            req.url.push_str("&beta=true");
+        } else {
+            req.url.push_str("?beta=true");
+        }
+    }
     applied
 }
 
@@ -427,10 +491,22 @@ fn set_emulation_headers(
     merged: &[(String, Option<String>)],
     patch_headers: &[(String, String)],
 ) {
+    // 请求体是否要求流式；accept 头需随之在 text/event-stream 与 application/json 间切换
+    let streaming = req
+        .body
+        .get("stream")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
     for (k, v) in merged {
         match v {
             None => req.headers.retain(|(hk, _)| hk.to_lowercase() != *k),
             Some(vv) => {
+                let vv = if k == "accept" && vv == "text/event-stream" && !streaming {
+                    "application/json".to_string()
+                } else {
+                    vv.to_string()
+                };
+                let vv = &vv;
                 if k == "user-agent" {
                     // 已有合规 UA 则保留（除非供应商显式覆盖——上面 merged 已带 override）
                     let cur = req
@@ -475,15 +551,15 @@ fn set_emulation_headers(
                             }
                         }
                         None => {
-                            req.headers.push((k.clone(), vv.clone()));
+                            req.headers.push((k.clone(), vv.to_string()));
                         }
                     }
                     continue;
                 }
                 if let Some(h) = req.headers.iter_mut().find(|(hk, _)| hk.eq_ignore_ascii_case(k)) {
-                    h.1 = vv.clone();
+                    h.1 = vv.to_string();
                 } else {
-                    req.headers.push((k.clone(), vv.clone()));
+                    req.headers.push((k.clone(), vv.to_string()));
                 }
             }
         }
@@ -588,11 +664,23 @@ mod tests {
         assert_eq!(profile.name, "claude-code");
         let mut req = prepared(&t);
         let applied = apply_client_emulation(&mut req, &t, profile, "run-1");
-        assert_eq!(applied.len(), 2);
+        assert_eq!(applied.len(), 3);
         // headers
         let ua = req.headers.iter().find(|(k, _)| k == "user-agent").unwrap();
         assert!(ua.1.starts_with("claude-cli/"));
-        assert!(req.headers.iter().any(|(k, _)| k == "anthropic-beta"));
+        assert!(ua.1.ends_with("(external, cli)"), "交互式 CLI 后缀不是 sdk-cli");
+        let beta = req.headers.iter().find(|(k, _)| k == "anthropic-beta").unwrap();
+        for flag in [
+            "claude-code-20250219",
+            "oauth-2025-04-20",
+            "interleaved-thinking-2025-05-14",
+            "fine-grained-tool-streaming-2025-05-14",
+        ] {
+            assert!(beta.1.contains(flag), "缺 beta flag: {flag}");
+        }
+        assert!(req.headers.iter().any(|(k, v)| k == "x-claude-code-session-id" && v == "run-1"));
+        assert!(req.headers.iter().any(|(k, _)| k == "x-stainless-lang"));
+        assert!(req.url.ends_with("/v1/messages?beta=true"), "url={}", req.url);
         // system 首块 = 身份短句，独立成块
         let sys = req.body["system"].as_array().unwrap();
         assert_eq!(sys.len(), 2);
@@ -640,10 +728,72 @@ mod tests {
         apply_client_emulation(&mut req, &t, profile, "run-9");
         assert_eq!(req.body["prompt_cache_key"], "run-9");
         assert_eq!(req.body["include"][0], "reasoning.encrypted_content");
+        assert!(
+            req.body["instructions"].as_str().unwrap_or("").starts_with("You are Codex"),
+            "body 应带 Codex instructions"
+        );
         assert!(req.headers.iter().any(|(k, _)| k == "session-id"));
+        assert!(req.headers.iter().any(|(k, _)| k == "session_id"));
+        assert!(req.headers.iter().any(|(k, _)| k == "conversation_id"));
+        assert!(req.headers.iter().any(|(k, _)| k == "x-codex-installation-id"));
         let meta = req.headers.iter().find(|(k, _)| k == "x-codex-turn-metadata").unwrap();
         let m: Value = serde_json::from_str(&meta.1).unwrap();
         assert_eq!(m["session_id"], "run-9");
+        // 门禁关键头
+        let ua = req.headers.iter().find(|(k, _)| k == "user-agent").unwrap();
+        assert!(ua.1.starts_with("codex_cli_rs/"), "ua={}", ua.1);
+        assert!(req.headers.iter().any(|(k, v)| k == "originator" && v == "codex_cli_rs"));
+        assert!(req.headers.iter().any(|(k, v)| k == "version" && v == "0.153.4"));
+        assert!(req
+            .headers
+            .iter()
+            .any(|(k, v)| k == "openai-beta" && v == "responses=experimental"));
+        assert!(!req.headers.iter().any(|(k, _)| k == "x-openai-internal-codex-responses-lite"));
+        // 非流式 → accept 降为 application/json
+        assert!(req.headers.iter().any(|(k, v)| k == "accept" && v == "application/json"));
+        // 流式 → accept 保持 text/event-stream
+        req.body["stream"] = json!(true);
+        apply_client_emulation(&mut req, &t, profile, "run-9");
+        assert!(req
+            .headers
+            .iter()
+            .any(|(k, v)| k == "accept" && v == "text/event-stream"));
+    }
+
+    #[test]
+    fn gemini_profile_ua_has_model_segment() {
+        let mut t = claude_target(true, None);
+        t.protocol = ApiProtocol::GeminiNative;
+        t.model_id = "gemini-2.5-pro".into();
+        let profile = resolve_profile(&t).unwrap();
+        assert_eq!(profile.name, "gemini-cli");
+        let mut req = prepared(&t);
+        apply_client_emulation(&mut req, &t, profile, "run-1");
+        let ua = req.headers.iter().find(|(k, _)| k == "user-agent").unwrap();
+        assert_eq!(ua.1, "GeminiCLI/0.35.3/gemini-2.5-pro (win32; x64)");
+    }
+
+    #[test]
+    fn pi_profile_headers() {
+        for proto in [
+            ApiProtocol::AnthropicMessages,
+            ApiProtocol::OpenAiResponses,
+            ApiProtocol::OpenAiChat,
+            ApiProtocol::GeminiNative,
+        ] {
+            let mut t = claude_target(true, None);
+            t.protocol = proto;
+            t.emulation_profile = Some("pi".into());
+            let profile = resolve_profile(&t).unwrap();
+            assert_eq!(profile.name, "pi");
+            let mut req = prepared(&t);
+            apply_client_emulation(&mut req, &t, profile, "run-2");
+            let ua = req.headers.iter().find(|(k, _)| k == "user-agent").unwrap();
+            assert!(ua.1.starts_with("pi ("), "ua={}", ua.1);
+            assert!(req.headers.iter().any(|(k, v)| k == "x-client-request-id" && v == "run-2"));
+            assert!(req.headers.iter().any(|(k, v)| k == "session_id" && v == "run-2"));
+            assert!(req.headers.iter().any(|(k, v)| k == "x-session-affinity" && v == "run-2"));
+        }
     }
 
     #[test]

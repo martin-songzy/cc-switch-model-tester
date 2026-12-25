@@ -66,6 +66,7 @@
     { value: 'claude-code', label: 'Claude Code' },
     { value: 'codex', label: 'Codex' },
     { value: 'gemini-cli', label: 'Gemini CLI' },
+    { value: 'pi', label: 'pi' },
   ];
   /** 模型的仿真生效值（画像名；'' = 关）：手动选择 > 供应商配置默认值 */
   function emulationOf(p: ProviderCatalogView, m: ModelView): string {

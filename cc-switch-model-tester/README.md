@@ -91,7 +91,9 @@
 
 ## 八、开发
 
-在 `cc-switch-model-tester/` 下执行：
+编译、类型检查和 Rust 测试在 GitHub Actions 上完成（`.github/workflows/build.yml`），改完代码推到 `master` 即自动验证并产出便携版 exe（更新到 `continuous` 预发布）；也可在 Actions 页面手动 Run workflow。详见仓库根目录 `README.md` 的「开发」一节。
+
+本地已装 Node 20 + Rust stable 时，可在 `cc-switch-model-tester/` 下自行验证：
 
 ```powershell
 npm ci

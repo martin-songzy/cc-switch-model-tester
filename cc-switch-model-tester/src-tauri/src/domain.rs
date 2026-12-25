@@ -303,7 +303,7 @@ pub struct TestTarget {
 pub struct ClientEmulationSpec {
     /// 配置默认状态（clientEmulation.enabled）
     pub enabled: bool,
-    /// 画像名：claude-code / codex / gemini-cli
+    /// 画像名：claude-code / codex / gemini-cli / pi
     pub profile: String,
     /// 覆盖 UA
     pub user_agent: Option<String>,
