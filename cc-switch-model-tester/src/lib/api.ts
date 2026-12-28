@@ -7,6 +7,9 @@ import type {
   HistoryRun,
   PromptItem,
   ProviderCatalogView,
+  ProviderCopyCommitResult,
+  ProviderCopyPreview,
+  ProviderCopyPreviewInput,
   RuleItem,
   SourceInfo,
   TabAppType,
@@ -22,6 +25,14 @@ export function getCcSwitchSource(): Promise<SourceInfo> {
 
 export function loadProviderCatalog(appType: TabAppType): Promise<ProviderCatalogView[]> {
   return invoke('load_provider_catalog', { appType });
+}
+
+export function previewProviderCopy(input: ProviderCopyPreviewInput): Promise<ProviderCopyPreview> {
+  return invoke('preview_provider_copy', { input });
+}
+
+export function commitProviderCopy(previewId: string): Promise<ProviderCopyCommitResult> {
+  return invoke('commit_provider_copy', { previewId });
 }
 
 // ==================== M5：设置 ====================

@@ -59,6 +59,50 @@ export function selectionKey(app: string, providerId: string, modelId: string): 
 
 export type TabAppType = 'claude' | 'codex' | 'pi';
 
+export interface ProviderCopyEdit {
+  id: string;
+  name: string;
+  baseUrl: string;
+  protocol: string;
+  models: string[];
+  defaultModel: string;
+  endpoints: string[];
+  copyUsage: boolean;
+  fullUrl: boolean;
+  tiers: Record<string, string>;
+}
+
+export interface ProviderCopyPreviewInput {
+  sourceApp: TabAppType;
+  sourceId: string;
+  revision: string | null;
+  targets: { app: TabAppType; edit: ProviderCopyEdit | null }[];
+}
+
+export interface ProviderCopyTarget {
+  app: TabAppType;
+  edit: ProviderCopyEdit;
+  availableModels: string[];
+  maxModels: number | null;
+  authHint: string;
+  hasUsage: boolean;
+  needsProxy: boolean;
+  changes: string[];
+  warnings: string[];
+  errors: string[];
+}
+
+export interface ProviderCopyPreview {
+  revision: string;
+  previewId: string | null;
+  targets: ProviderCopyTarget[];
+}
+
+export interface ProviderCopyCommitResult {
+  backupPath: string;
+  warning: string | null;
+}
+
 // ==================== M5：设置 / 历史 ====================
 
 export interface PromptItem {
