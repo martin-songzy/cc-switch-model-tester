@@ -1,10 +1,11 @@
 # 验收记录
 
-## 跨客户端供应商复制（待云端验证）
+## 跨客户端供应商复制（云端验证通过）
 
-- `npm run check` 通过。Playwright 模拟 Tauri 调用验证了右键、键盘、独立目标、跳过后保留编辑、过期预览、Pi 完整 URL 处理、Gemini 转 Codex 的端点复核、单次确认与目录刷新。未连接真实数据库。
-- 用 Python SQLite 在临时 WAL 测试库执行写入模块的 SQL，验证写锁互斥、备份含未合并的 WAL 数据、第二目标端点插入失败整批回滚、双目标新增及状态回查。此验证不能替代 Rust 测试。
-- 新增 Rust 转换和隔离库测试，待 GitHub Actions `cargo test --locked` 及 Windows 构建验证。下方历史验收的完全只读约束仅适用于当时版本；本版唯一写入入口为用户明确确认的复制操作。
+- 验证分支 `verify/provider-copy`，提交 `53df09c`；[GitHub Actions](https://github.com/martin-songzy/cc-switch-model-tester/actions/runs/52338683840) 全绿：前端类型检查和资源构建通过；Rust 测试 147 项全过；Windows 便携版 EXE 构建通过。因运行在验证分支，预发布和正式发布步骤均跳过。
+- 本地模拟 Tauri 的 Playwright 验证了右键、键盘、独立编辑、跳过目标、保留草稿、过期预览拦截、Gemini→Codex 的端点复核、确认单次写入和目录刷新。
+- 独立临时 SQLite 用例验证 WAL 快照备份、写锁、两目标新增及第二目标插入失败后的整批回滚。未使用真实用户数据库。修改文件密钥扫描通过。
+- 以上功能仅在 `verify/provider-copy`；尚未创建 PR、合并到 `master` 或发布。
 
 ## 站点级优先级与部分选择验收（`48f9caf`）
 
