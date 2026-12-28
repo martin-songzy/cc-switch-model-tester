@@ -36,7 +36,7 @@ use rand::RngExt;
 use rusqlite::Connection;
 
 use ccswitch::db::{
-    default_db_path, schema_warning, inspect_source, load_candidate_endpoints,
+    default_db_path, inspect_source, load_candidate_endpoints,
     load_provider_rows, open_read_only, SourceInfo,
 };
 use domain::{AppType, ProviderCatalogView};

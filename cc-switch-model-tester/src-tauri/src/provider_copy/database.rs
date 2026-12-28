@@ -12,10 +12,7 @@ const VERIFIED_SCHEMA: i32 = 31;
 
 fn hash_row(hash: &mut Sha256, row: &rusqlite::Row<'_>) -> rusqlite::Result<()> {
     use rusqlite::types::ValueRef;
-    let columns = row
-        .as_ref()
-        .ok_or(rusqlite::Error::InvalidQuery)?
-        .column_names();
+    let columns = row.as_ref().column_names();
     for (i, name) in columns.iter().enumerate() {
         let value = row.get_ref(i)?;
         hash.update(name.as_bytes());
