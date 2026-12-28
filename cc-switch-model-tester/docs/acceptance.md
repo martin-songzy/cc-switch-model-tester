@@ -5,7 +5,7 @@
 - 验证分支 `verify/provider-copy`，提交 `53df09c`；[GitHub Actions](https://github.com/martin-songzy/cc-switch-model-tester/actions/runs/52338683840) 全绿：前端类型检查和资源构建通过；Rust 测试 147 项全过；Windows 便携版 EXE 构建通过。因运行在验证分支，预发布和正式发布步骤均跳过。
 - 本地模拟 Tauri 的 Playwright 验证了右键、键盘、独立编辑、跳过目标、保留草稿、过期预览拦截、Gemini→Codex 的端点复核、确认单次写入和目录刷新。
 - 独立临时 SQLite 用例验证 WAL 快照备份、写锁、两目标新增及第二目标插入失败后的整批回滚。未使用真实用户数据库。修改文件密钥扫描通过。
-- 以上功能仅在 `verify/provider-copy`；尚未创建 PR、合并到 `master` 或发布。
+- 以上 run 是在验证分支手动触发的，预发布和正式发布步骤因此跳过；推送 `master` 时仓库的发布工作流会另行更新 `continuous` 预发布。
 
 ## 站点级优先级与部分选择验收（`48f9caf`）
 
