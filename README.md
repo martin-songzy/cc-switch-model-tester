@@ -6,7 +6,8 @@
 
 ## 功能亮点
 
-- **统一目录**：直接读取 cc-switch 数据库（只读），三标签页管理所有供应商与模型
+- **统一目录**：只读加载 cc-switch 数据库，三标签页管理所有供应商与模型
+- **跨客户端复制供应商**（开发中）：右键一个供应商，分别编辑另外一端或两端的配置。仅支持 schema 31，确认后先备份，再一次性新增，不切换当前供应商
 - **四协议适配**：Anthropic / OpenAI Chat / OpenAI Responses / Gemini Native，均支持流式与非流式
 - **真实判定**：HTTP 200 不等于可用——空响应、错误对象、负面关键词、解析失败都会被识别为失败
 - **智能去重**：完全相同的测试目标自动合并，发送前预览去重明细
@@ -47,7 +48,7 @@
 编译、类型检查和 Rust 测试都在 GitHub Actions 上完成（见 `.github/workflows/build.yml`），本地没有 Rust 工具链也能改代码：
 
 1. 改动推到 `master`（或新建分支提 PR，注意 PR 不会自动触发构建），Actions 自动运行：`npm run check` → `npm run build` → `cargo test --locked` → 编译便携版 exe。
-2. 也可以到 [Actions 页面](https://github.com/martin-songzy/cc-switch-model-tester/actions/workflows/build.yml) 点「Run workflow」手动触发（分支选 `master`）。
+2. 只验证、不发布时，在 [Actions 页面](https://github.com/martin-songzy/cc-switch-model-tester/actions/workflows/build.yml) 点「Run workflow」，选择已推送的非 `master` 验证分支。选择 `master` 则成功后会更新预发布。
 3. 构建成功后，`master` 的产物会自动更新到 [continuous 预发布](https://github.com/martin-songzy/cc-switch-model-tester/releases/tag/continuous)，下载链接：[cc-switch-model-tester.exe](https://github.com/martin-songzy/cc-switch-model-tester/releases/download/continuous/cc-switch-model-tester.exe)。
 4. 编译或测试失败时，在 Actions 运行记录里点开失败的 step 看日志；本地无 Rust 改完后不必自己跑 `cargo test`，看云端结果即可。
 5. 要出正式版，打 `v*` 标签推送，Actions 会创建正式 Release。
@@ -71,7 +72,7 @@ node tools/scan-secrets.mjs           # Key 泄露扫描
 
 ## 安全设计
 
-- 对 cc-switch 数据库**只读**，绝不写入其配置
-- API Key 全程留本机内存；界面与历史只显示末尾 4 位
+- 目录、测试和复制预览对 cc-switch 数据库只读。仅确认复制时允许新增供应商和候选端点，不改客户端配置文件
+- 复制预览不返回密钥、脚本或配置原文。目标记录和同目录的完整数据库备份可能包含明文凭据，请妥善保管
 - 日志、错误提示中的密钥与 URL 参数自动脱敏；`tools/scan-secrets.mjs` 可对产物/日志/数据库做泄露扫描
 - 仓库内测试样本（fixtures）全部使用脱敏假数据

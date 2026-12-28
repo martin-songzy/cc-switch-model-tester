@@ -1,6 +1,6 @@
 //! cc-switch Model Tester — Tauri 应用入口。
 //!
-//! 所有 cc-switch 数据访问均为只读；settings_config 原文不离开 Rust。
+//! 目录和测试始终只读。仅 provider_copy 在用户确认后备份并新增记录；原文不离开 Rust。
 
 pub mod ccswitch;
 pub mod dedup;
@@ -12,6 +12,7 @@ pub mod judge;
 mod logging;
 pub mod parser;
 pub mod prompts;
+mod provider_copy;
 pub mod protocol;
 pub mod redact;
 pub mod scheduler;
@@ -652,6 +653,7 @@ pub fn run() {
     );
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .manage(provider_copy::Plans::default())
         .manage(AppState {
             store: Mutex::new(store),
             runs: Mutex::new(HashMap::new()),
@@ -662,6 +664,8 @@ pub fn run() {
             get_ccswitch_source,
             set_ccswitch_source,
             load_provider_catalog,
+            provider_copy::preview_provider_copy,
+            provider_copy::commit_provider_copy,
             preview_test,
             start_test,
             pause_test,

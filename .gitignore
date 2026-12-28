@@ -18,6 +18,11 @@ tmp_*.js
 tmp_*.log
 *.log
 
+# 本地项目管理
+AGENTS.local.md
+/.tmp/
+/.worktree/
+
 # 本地环境
 .env
 tmp_diag*.mjs

@@ -1,8 +1,10 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import '../lib/theme.css';
   import { loadTheme, saveTheme, type Theme } from '../lib/theme';
   import HistoryPanel from '../components/HistoryPanel.svelte';
+  import ProviderCopyDialog from '../components/ProviderCopyDialog.svelte';
+  import ProviderCopyMenu from '../components/ProviderCopyMenu.svelte';
   import SettingsPanel from '../components/SettingsPanel.svelte';
   import TestPanel from '../components/TestPanel.svelte';
   import { getAppInfo, getCcSwitchSource, loadProviderCatalog } from '../lib/api';
@@ -82,6 +84,59 @@
   /** 正在展开选择菜单的模型 key */
   let openEmuMenu = $state<string | null>(null);
 
+  type ProviderMenu = {
+    app: TabAppType;
+    provider: ProviderCatalogView;
+    trigger: HTMLButtonElement;
+    x: number;
+    y: number;
+  };
+  let providerMenu = $state.raw<ProviderMenu | null>(null);
+  let copySource = $state.raw<ProviderMenu | null>(null);
+
+  function providerCopyBlocked(provider: ProviderCatalogView): string | null {
+    if (provider.status === 'managed_auth_skipped') return '不支持复制托管认证供应商';
+    if (provider.protocol === 'bedrock_converse_stream') return '不支持复制 Bedrock 供应商';
+    return null;
+  }
+
+  function openProviderMenu(provider: ProviderCatalogView, trigger: HTMLButtonElement, point?: MouseEvent) {
+    if (loading) return;
+    const bounds = trigger.getBoundingClientRect();
+    openEmuMenu = null;
+    providerMenu = {
+      app: activeTab, provider, trigger,
+      x: point?.clientX ?? bounds.left,
+      y: point?.clientY ?? bounds.bottom,
+    };
+  }
+
+  function onProviderContextMenu(event: MouseEvent, provider: ProviderCatalogView) {
+    const trigger = (event.currentTarget as HTMLElement).querySelector<HTMLButtonElement>('.provider-actions');
+    if (!trigger || trigger.disabled) return;
+    event.preventDefault();
+    openProviderMenu(provider, trigger, event.clientX || event.clientY ? event : undefined);
+  }
+
+  function closeProviderMenu(restoreFocus: boolean) {
+    const trigger = providerMenu?.trigger;
+    providerMenu = null;
+    if (restoreFocus && trigger?.isConnected) trigger.focus({ preventScroll: true });
+  }
+
+  function openProviderCopy() {
+    if (!providerMenu || providerCopyBlocked(providerMenu.provider)) return;
+    copySource = providerMenu;
+    providerMenu = null;
+  }
+
+  async function closeProviderCopy() {
+    const trigger = copySource?.trigger;
+    copySource = null;
+    await tick();
+    if (trigger?.isConnected) trigger.focus({ preventScroll: true });
+  }
+
   // ---- 布局：目录区高度可拖动；测试面板可开关 ----
   let panelOpen = $state(false);
   let catalogOpen = $state(true);
@@ -93,6 +148,10 @@
     source = info;
     loadError = null;
     if (!info.error && info.exists) await refreshAll();
+    else {
+      ++catalogRequest;
+      loading = false;
+    }
   }
   let dirHeight = $state(420);
   let dragging = $state(false);
@@ -409,19 +468,31 @@
     catalogs[activeTab].reduce((acc, p) => acc + providerSelectedCount(p), 0),
   );
 
-  async function refreshAll() {
+  let catalogRequest = 0;
+
+  async function refreshAll(preserveCatalogState = false) {
+    const request = ++catalogRequest;
     loading = true;
-    loadError = null;
+    if (!preserveCatalogState) loadError = null;
     try {
-      source = await getCcSwitchSource();
-      if (!source.error && source.exists) {
-        const [claude, codex, pi] = await Promise.all([
-          loadProviderCatalog('claude'),
-          loadProviderCatalog('codex'),
-          loadProviderCatalog('pi'),
-        ]);
-        catalogs = { claude, codex, pi };
-        migrateLegacyDisabledProviders(catalogs);
+      const info = await getCcSwitchSource();
+      if (request !== catalogRequest) return;
+      if (!preserveCatalogState) source = info;
+      if (info.error || !info.exists) {
+        if (preserveCatalogState) throw new Error(info.error?.message ?? '找不到 cc-switch 数据库');
+        return;
+      }
+      const [claude, codex, pi] = await Promise.all([
+        loadProviderCatalog('claude'),
+        loadProviderCatalog('codex'),
+        loadProviderCatalog('pi'),
+      ]);
+      if (request !== catalogRequest) return;
+      source = info;
+      catalogs = { claude, codex, pi };
+      loadError = null;
+      migrateLegacyDisabledProviders(catalogs);
+      if (!preserveCatalogState) {
         // 默认展开有内容的供应商（首个）
         const exp: Record<string, boolean> = {};
         for (const tab of TABS) {
@@ -432,9 +503,11 @@
         expanded = exp;
       }
     } catch (e) {
+      if (request !== catalogRequest) return;
+      if (preserveCatalogState) throw e;
       loadError = errText(e);
     } finally {
-      loading = false;
+      if (request === catalogRequest) loading = false;
     }
   }
 
@@ -485,7 +558,7 @@
     >设置</button>
     <button
       class="tab"
-      onclick={refreshAll}
+      onclick={() => refreshAll()}
       disabled={loading}
       title="重新读取 cc-switch 数据源"
     >{loading ? '加载中…' : '重新加载'}</button>
@@ -567,7 +640,8 @@
     {:else}
       {#each filtered as p (p.id)}
         <div class="provider" class:disabled={!isTestable(p)}>
-          <div class="prov-row">
+          <div class="prov-row" role="group" aria-label={`供应商 ${p.name}`}
+            oncontextmenu={(event) => onProviderContextMenu(event, p)}>
             {#if isTestable(p)}
               <input
                 type="checkbox"
@@ -641,6 +715,16 @@
                 ? `${visibleModels(p).length}/${p.models.length} 模型`
                 : `${p.models.length} 模型`
             }{providerSelectedCount(p) > 0 ? ` · 已选 ${providerSelectedCount(p)}` : ''}</span>
+            <button type="button" class="btn sm provider-actions" disabled={loading}
+              title="供应商操作（也可右键）" aria-label={`${p.name} 的供应商操作`}
+              aria-haspopup="menu" aria-expanded={providerMenu?.app === activeTab && providerMenu.provider.id === p.id}
+              onclick={(event) => openProviderMenu(p, event.currentTarget)}
+              onkeydown={(event) => {
+                if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
+                  event.preventDefault();
+                  openProviderMenu(p, event.currentTarget);
+                }
+              }}>⋯</button>
           </div>
 
           {#if p.error}
@@ -769,6 +853,18 @@
   </footer>
 </main>
 
+{#if providerMenu}
+  {#key providerMenu}
+    <ProviderCopyMenu x={providerMenu.x} y={providerMenu.y} blocked={providerCopyBlocked(providerMenu.provider)}
+      onChoose={openProviderCopy} onClose={closeProviderMenu} />
+  {/key}
+{/if}
+{#if copySource}
+  <ProviderCopyDialog sourceApp={copySource.app} sourceId={copySource.provider.id}
+    sourceName={copySource.provider.name} sourceProtocol={copySource.provider.protocol}
+    onClose={closeProviderCopy} onCommitted={() => refreshAll(true)} />
+{/if}
+
 <style>
   :global(html, body) {
     margin: 0;
@@ -846,6 +942,7 @@
   .provider:last-child { border-bottom: none; }
   .provider.disabled { opacity: 0.62; }
   .prov-row { display: flex; align-items: center; gap: 8px; min-height: 24px; }
+  .provider-actions { flex: none; line-height: 1; color: var(--text); }
   .prov-check { width: 15px; height: 15px; cursor: pointer; }
   .check-placeholder { width: 15px; flex: none; }
   .expand {
